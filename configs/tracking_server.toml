@@ -1,0 +1,66 @@
+# Relative paths resolve against this config file, not the job's working directory.
+[sequence]
+start = "2014-09-25T00:00:00Z"
+count = 10
+cadence_minutes = 60
+
+[storage]
+# Set an absolute path on your server's durable storage, or use ${AR_TRACKING_OUTPUT}.
+output = "../artifacts/server_hourly_10"
+fdarp_root = "../FDARP"
+# Optional existing tracking directories containing los/ and frames/.
+# LOS files are symlinked; retain these cache directories for the run's lifetime.
+cache_roots = []
+
+[execution]
+workers = 16
+# Additional queued frame tasks beyond the workers; not extra image buffers.
+prefetch = 16
+threads_per_worker = 1
+checkpoint_every = 10
+offline = false
+
+[tracking]
+# Remaining TemporalSettings use the notebook's defaults; all fields are accepted.
+search_px = 100.0
+max_missing_frames = 2
+max_association_hours = 12.0
+min_score = 0.25
+fragmentation_max_frames = 2
+fragmentation_distance_px = 30.0
+branch_persistence_frames = 3
+branch_min_area_fraction = 0.10
+branch_separation_px = 20.0
+branch_divergence_px = 5.0
+# The global solve retains the notebook's zero-gap optimality requirement.
+solver_time_limit_seconds = 7200.0
+
+[recurrence]
+# Remaining RecurrenceSettings retain notebook defaults; all fields are accepted.
+min_observations = 3
+# Keep eastern returns pending while reliable evidence accumulates.
+return_wait_days = 7.0
+min_gap_days = 8.0
+max_gap_days = 40.0
+min_score = 0.70
+min_magnetic_similarity = 0.50
+max_magnetic_shift_deg = 5.0
+
+[visuals]
+static_figures = true
+review_html = true
+review_static_images = false
+animation = true
+# One preview per scheduled timestamp, including missing/rejected observations.
+frame_stride = 1
+image_size_px = 640
+gif_chunk_frames = 120
+duration_ms = 150
+
+[sensitivity]
+# Optional notebook threshold sweeps and alignment ablation across all pairs.
+# Disable for the initial scale test to avoid repeating recurrence matching.
+enabled = false
+compare_unaligned = true
+score_thresholds = [0.55, 0.65, 0.70, 0.80]
+magnetic_thresholds = [0.40, 0.50, 0.60]
