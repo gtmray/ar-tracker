@@ -2,9 +2,8 @@
 #SBATCH --job-name=ar-tracking
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=240G
-#SBATCH --time=48:00:00
 #SBATCH --output=ar-tracking-%j.out
-#SBATCH --error=ar-tracking-%j.err
+#SBATCH --error=ar-tracking-%j.out
 
 set -euo pipefail
 
@@ -25,6 +24,31 @@ export NUMEXPR_NUM_THREADS=1
 export OPENCV_FOR_THREADS_NUM=1
 export MPLCONFIGDIR="${SLURM_TMPDIR:-${TMPDIR:-/tmp}}/ar-tracking-mpl-${SLURM_JOB_ID}"
 mkdir -p "$MPLCONFIGDIR"
+
+# FDARP runtime dependencies
+FDARP_BIN="$PWD/FDARP/detection/build/fdarp_detect"
+
+if [[ -n "${AR_TRACKING_FDARP_MODULES:-}" ]]; then
+    read -r -a fdarp_modules <<< "$AR_TRACKING_FDARP_MODULES"
+    module load "${fdarp_modules[@]}"
+fi
+
+export LD_LIBRARY_PATH="$HOME/.local/opencv/lib:$HOME/.local/cfitsio/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+if [[ -n "${AR_TRACKING_FDARP_LIBRARY_PATH:-}" ]]; then
+    export LD_LIBRARY_PATH="$AR_TRACKING_FDARP_LIBRARY_PATH:$LD_LIBRARY_PATH"
+fi
+
+export LD_LIBRARY_PATH="$HOME/.local/fdarp-libs:$HOME/.local/opencv/lib:$HOME/.local/cfitsio/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+echo "Running on $(hostname)"
+echo "FDARP runtime libraries:"
+ldd "$FDARP_BIN"
+
+if ldd "$FDARP_BIN" | grep -q "not found"; then
+    echo "ERROR: FDARP has missing shared libraries."
+    exit 1
+fi
 
 # Install/build once before submission; compute nodes can then run without PyPI.
 # Later command-line options override these defaults.
