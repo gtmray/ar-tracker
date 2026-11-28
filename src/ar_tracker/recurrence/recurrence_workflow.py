@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from dataclasses import asdict
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import click
 import numpy as np
 import pandas as pd
 import shapely
+from loguru import logger
 from rasterio.features import rasterize
 from rasterio.transform import Affine
 from shapely.geometry import shape
@@ -182,6 +184,7 @@ def extract_observations(
         )
     inventory = pd.read_csv(tracking / "inventory.csv")
     cache.mkdir(parents=True, exist_ok=True)
+    logger.info("Recurrence evidence: checking input hashes for {}", tracking)
     inputs = {
         name: _sha256(tracking / name)
         for name in ("nodes.csv", "inventory.csv", "tracking_summary.json")
@@ -200,6 +203,11 @@ def extract_observations(
     if manifest.exists():
         payload = json.loads(manifest.read_text())
         if payload.get("signature") == signature:
+            logger.info(
+                "Recurrence evidence: loading {} cached observations from {}",
+                len(payload["observations"]),
+                cache,
+            )
             observations = []
             for row in payload["observations"]:
                 row = dict(row)
@@ -248,13 +256,28 @@ def extract_observations(
             f"Extracted recurrence evidence: {tracking.name} frame {row.frame}",
             flush=True,
         )
+    logger.info(
+        "Recurrence evidence: saving {} magnetic maps to {}",
+        len(observations),
+        cache,
+    )
     exported = []
+    reported_at = time.monotonic()
     for index, observation in enumerate(observations):
         row = asdict(observation)
         magnetic_map = row.pop("magnetic_map")
         row["map_file"] = f"map_{index:05d}.npz"
         np.savez_compressed(cache / row["map_file"], magnetic_map=magnetic_map)
         exported.append(row)
+        now = time.monotonic()
+        if (index + 1) % 1000 == 0 or now - reported_at >= 30:
+            logger.info(
+                "Recurrence evidence: saved {}/{} magnetic maps",
+                index + 1,
+                len(observations),
+            )
+            reported_at = now
+    logger.info("Recurrence evidence: writing observation manifest {}", manifest)
     manifest.write_text(
         json.dumps(
             {
@@ -268,6 +291,7 @@ def extract_observations(
             allow_nan=True,
         )
     )
+    logger.info("Recurrence evidence: saved {} observations", len(observations))
     return observations
 
 
@@ -292,7 +316,9 @@ def run_recurrence(
             path, output / "evidence" / path.name, settings
         )
     ]
+    logger.info("Recurrence: building passages from {} observations", len(observations))
     passages = build_passages(observations, settings)
+    logger.info("Recurrence: built {} passages", len(passages))
     run_times = [
         pd.to_datetime(pd.read_csv(path / "inventory.csv").timestamp, utc=True).max()
         for path in tracking_paths
@@ -302,6 +328,7 @@ def run_recurrence(
     updates = replay_recurrence(
         observations, settings, observed_at=end.isoformat() if end is not None else None
     )
+    logger.info("Recurrence: replay complete; assembling result tables")
     candidates, families = updates.candidates, updates.families
     passage_rows = []
     for passage in passages:
@@ -345,6 +372,11 @@ def run_recurrence(
         node_tables.append(
             nodes.merge(families, on="passage_id", how="left", validate="many_to_one")
         )
+    logger.info(
+        "Recurrence: checking returning fragments across {} passages", len(passages)
+    )
+    fragments = returning_fragment_candidates(passages, settings)
+    logger.info("Recurrence: found {} returning fragment candidates", len(fragments))
     tables = {
         "passages": passage_table,
         "candidates": candidates,
@@ -352,9 +384,12 @@ def run_recurrence(
         "observations": observed,
         "nodes": pd.concat(node_tables, ignore_index=True),
         "decision_history": updates.history,
-        "returning_fragments": returning_fragment_candidates(passages, settings),
+        "returning_fragments": fragments,
     }
     for name, table in tables.items():
+        logger.info(
+            "Recurrence: writing {} ({} rows)", output / f"{name}.csv", len(table)
+        )
         exported = table.copy()
         for column in exported:
             if (

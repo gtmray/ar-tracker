@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import time
 from itertools import chain, groupby, product
 
 import pandas as pd
+from loguru import logger
 
 from ar_tracker.recurrence.recurrence import (
     MagneticObservation,
@@ -114,16 +116,24 @@ class RecurrenceUpdater:
         return self.candidates.copy(), self.families.copy()
 
     def _record_decisions(self, now: pd.Timestamp) -> None:
+        incoming = self.candidates.loc[
+            self.candidates.gap_days.between(
+                self.settings.min_gap_days, self.settings.max_gap_days
+            ),
+            ["target_passage", "status"],
+        ]
+        ambiguous_targets = set(
+            incoming.loc[incoming.status.eq("ambiguous"), "target_passage"]
+        )
+        related_targets = set(
+            incoming.loc[
+                incoming.status.eq("related_activity_candidate"), "target_passage"
+            ]
+        )
         statuses, reasons = [], []
         for family in self.families.itertuples():
             passage = self.passages[family.passage_id]
             reliable = sum(o.reliable for o in passage.observations)
-            incoming = self.candidates[
-                self.candidates.target_passage.eq(family.passage_id)
-                & self.candidates.gap_days.between(
-                    self.settings.min_gap_days, self.settings.max_gap_days
-                )
-            ]
             waiting = (
                 passage.observations[-1].stonyhurst_deg < 0
                 and elapsed_days(passage.observations[0].timestamp, now.isoformat())
@@ -139,10 +149,10 @@ class RecurrenceUpdater:
             elif waiting:
                 status = "pending_evidence"
                 reason = "waiting for reliable inward observations or arrival coverage"
-            elif incoming.status.eq("ambiguous").any():
+            elif family.passage_id in ambiguous_targets:
                 status = "ambiguous"
                 reason = "evidence or competing candidates remain ambiguous"
-            elif incoming.status.eq("related_activity_candidate").any():
+            elif family.passage_id in related_targets:
                 status = "related_activity_candidate"
                 reason = "magnetic evidence does not establish continuity"
             elif reliable < self.settings.min_observations or not passage.arrival_evidence:
@@ -209,8 +219,28 @@ def replay_recurrence(
     """
     updater = RecurrenceUpdater(settings)
     ordered = sorted(observations, key=lambda o: pd.Timestamp(o.timestamp))
+    total = len({pd.Timestamp(o.timestamp) for o in ordered})
+    logger.info(
+        "Recurrence replay: starting {} exposures ({} observations) in one process",
+        total,
+        len(ordered),
+    )
+    started = reported_at = time.monotonic()
+    completed = 0
     for at, batch in groupby(ordered, key=lambda o: pd.Timestamp(o.timestamp)):
         updater.update(list(batch), at.isoformat())
+        completed += 1
+        now = time.monotonic()
+        if completed == 1 or completed % 100 == 0 or now - reported_at >= 30:
+            logger.info(
+                "Recurrence replay: {}/{} exposures; through {}; {} passages; {:.1f}s elapsed",
+                completed,
+                total,
+                at.isoformat(),
+                len(updater.passages),
+                now - started,
+            )
+            reported_at = now
     if observed_at is not None:
         end = pd.Timestamp(observed_at)
         if pd.isna(end) or end.tzinfo is None:
@@ -218,7 +248,16 @@ def replay_recurrence(
         if ordered and end < pd.Timestamp(ordered[-1].timestamp):
             raise ValueError("Run end cannot precede the latest observation.")
         if not ordered or end > pd.Timestamp(ordered[-1].timestamp):
+            logger.info(
+                "Recurrence replay: advancing decisions to run end {}", observed_at
+            )
             updater.update([], observed_at)
+    logger.info(
+        "Recurrence replay: completed {}/{} exposures in {:.1f}s",
+        completed,
+        total,
+        time.monotonic() - started,
+    )
     return updater
 
 
