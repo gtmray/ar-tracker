@@ -1,12 +1,12 @@
 # Relative paths resolve against this config file, not the job's working directory.
 [sequence]
 start = "2014-09-25T00:00:00Z"
-count = 10
+count = 5000
 cadence_minutes = 60
 
 [storage]
 # Set an absolute path on your server's durable storage, or use ${AR_TRACKING_OUTPUT}.
-output = "../artifacts/server_hourly_10"
+output = "/scratch/users/rgautam4/server_hourly_5000"
 fdarp_root = "../FDARP"
 # Optional existing tracking directories containing los/ and frames/.
 # LOS files are symlinked; retain these cache directories for the run's lifetime.
