@@ -326,7 +326,8 @@ def run_recurrence(
     observation_times = [pd.Timestamp(o.timestamp) for o in observations]
     end = max([at for at in run_times + observation_times if pd.notna(at)], default=None)
     updates = replay_recurrence(
-        observations, settings, observed_at=end.isoformat() if end is not None else None
+        observations, settings, observed_at=end.isoformat() if end is not None else None,
+        checkpoint_path=output / "replay_checkpoint.pkl",
     )
     logger.info("Recurrence: replay complete; assembling result tables")
     candidates, families = updates.candidates, updates.families

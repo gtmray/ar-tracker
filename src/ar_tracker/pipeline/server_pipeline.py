@@ -464,6 +464,8 @@ def run_pipeline(
                     lambda _: track_sequence(config),
                 )
             elif name == "recurrence":
+                if name in force_stages:
+                    (association / "replay_checkpoint.pkl").unlink(missing_ok=True)
                 execute(
                     name,
                     resolved["recurrence"],

@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
+import pickle
+import sys
 import time
+from importlib.metadata import version
 from itertools import chain, groupby, product
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import pandas as pd
 from loguru import logger
@@ -207,30 +214,141 @@ class RecurrenceUpdater:
         )
 
 
+def _replay_signature(
+    observations: list[MagneticObservation],
+    settings: RecurrenceSettings,
+    observed_at: str | None,
+) -> str:
+    digest = hashlib.sha256()
+    digest.update(pickle.dumps((settings, observed_at, sys.version_info[:2]), protocol=5))
+    for package in ("numpy", "pandas", "scipy"):
+        digest.update(version(package).encode())
+    directory = Path(__file__).resolve().parent
+    for path in (
+        directory / "recurrence.py",
+        directory / "recurrence_updates.py",
+        directory.parent / "geometry/solar_rotation.py",
+    ):
+        digest.update(path.read_bytes())
+    for observation in observations:
+        digest.update(pickle.dumps(observation, protocol=5))
+    return digest.hexdigest()
+
+
+def _save_replay_checkpoint(
+    path: Path, signature: str, completed: int, updater: RecurrenceUpdater
+) -> None:
+    """Atomically preserve the full updater, including cached pairs and history."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary: Path | None = None
+    try:
+        with NamedTemporaryFile(dir=path.parent, suffix=".part", delete=False) as stream:
+            temporary = Path(stream.name)
+            pickle.dump((signature, completed, updater), stream, protocol=5)
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    logger.info(
+        "Recurrence replay: checkpoint saved at {} exposures to {}", completed, path
+    )
+
+
+def _load_replay_checkpoint(
+    path: Path, signature: str
+) -> tuple[int, RecurrenceUpdater] | None:
+    """Load an internally generated pickle checkpoint for identical replay inputs."""
+    if not path.is_file():
+        return None
+    try:
+        with path.open("rb") as stream:
+            saved_signature, completed, updater = pickle.load(stream)
+        if saved_signature != signature:
+            logger.info(
+                "Recurrence replay: checkpoint inputs/settings/code changed; restarting"
+            )
+            return None
+        if (
+            type(completed) is not int
+            or completed < 0
+            or not isinstance(updater, RecurrenceUpdater)
+        ):
+            raise ValueError("Invalid replay checkpoint state")
+        return completed, updater
+    except (
+        OSError, EOFError, pickle.UnpicklingError, ValueError, TypeError,
+        AttributeError, ImportError,
+    ) as error:
+        logger.warning(
+            "Recurrence replay: cannot load checkpoint {}; restarting: {}", path, error
+        )
+        return None
+
+
 def replay_recurrence(
     observations: list[MagneticObservation],
     settings: RecurrenceSettings | None = None,
     observed_at: str | None = None,
+    *,
+    checkpoint_path: Path | None = None,
+    checkpoint_interval_seconds: float = 300.0,
 ) -> RecurrenceUpdater:
     """Replay exposures chronologically, then optionally advance to the run end.
 
     Visible-tracker passage IDs are supplied retrospectively; this evaluates
     recurrence evidence timing, not an end-to-end online detector/tracker.
+
+    When ``checkpoint_path`` is supplied, resume identical inputs automatically.
+    Save after the first exposure, at the requested elapsed-time interval, and
+    after final decisions. Checkpoints are internal pickle files and must come
+    from a trusted run. A zero interval saves after every exposure.
     """
+    if not 0 <= checkpoint_interval_seconds < float("inf"):
+        raise ValueError("Checkpoint interval must be finite and nonnegative.")
     updater = RecurrenceUpdater(settings)
     ordered = sorted(observations, key=lambda o: pd.Timestamp(o.timestamp))
     total = len({pd.Timestamp(o.timestamp) for o in ordered})
+    end = pd.Timestamp(observed_at) if observed_at is not None else None
+    if end is not None:
+        if pd.isna(end) or end.tzinfo is None:
+            raise ValueError("Run end must include a timezone.")
+        if ordered and end < pd.Timestamp(ordered[-1].timestamp):
+            raise ValueError("Run end cannot precede the latest observation.")
+    completed = 0
+    signature = ""
+    if checkpoint_path is not None:
+        signature = _replay_signature(ordered, updater.settings, observed_at)
+        saved = _load_replay_checkpoint(checkpoint_path, signature)
+        if saved is not None:
+            completed, updater = saved
+            if completed > total:
+                raise ValueError("Replay checkpoint exceeds the exposure count.")
+            logger.info(
+                "Recurrence replay: resuming {}/{} exposures; through {} from {}",
+                completed, total, updater._observed_at, checkpoint_path,
+            )
     logger.info(
         "Recurrence replay: starting {} exposures ({} observations) in one process",
         total,
         len(ordered),
     )
-    started = reported_at = time.monotonic()
-    completed = 0
-    for at, batch in groupby(ordered, key=lambda o: pd.Timestamp(o.timestamp)):
+    started = reported_at = checkpointed_at = time.monotonic()
+    resumed = completed
+    for index, (at, batch) in enumerate(
+        groupby(ordered, key=lambda o: pd.Timestamp(o.timestamp)), start=1
+    ):
+        if index <= resumed:
+            continue
         updater.update(list(batch), at.isoformat())
-        completed += 1
+        completed = index
         now = time.monotonic()
+        if checkpoint_path is not None and (
+            completed == 1 or now - checkpointed_at >= checkpoint_interval_seconds
+        ):
+            _save_replay_checkpoint(checkpoint_path, signature, completed, updater)
+            checkpointed_at = time.monotonic()
         if completed == 1 or completed % 100 == 0 or now - reported_at >= 30:
             logger.info(
                 "Recurrence replay: {}/{} exposures; through {}; {} passages; {:.1f}s elapsed",
@@ -241,17 +359,13 @@ def replay_recurrence(
                 now - started,
             )
             reported_at = now
-    if observed_at is not None:
-        end = pd.Timestamp(observed_at)
-        if pd.isna(end) or end.tzinfo is None:
-            raise ValueError("Run end must include a timezone.")
-        if ordered and end < pd.Timestamp(ordered[-1].timestamp):
-            raise ValueError("Run end cannot precede the latest observation.")
-        if not ordered or end > pd.Timestamp(ordered[-1].timestamp):
-            logger.info(
-                "Recurrence replay: advancing decisions to run end {}", observed_at
-            )
-            updater.update([], observed_at)
+    if end is not None and (
+        updater._observed_at is None or end > updater._observed_at
+    ):
+        logger.info("Recurrence replay: advancing decisions to run end {}", observed_at)
+        updater.update([], end.isoformat())
+    if checkpoint_path is not None:
+        _save_replay_checkpoint(checkpoint_path, signature, completed, updater)
     logger.info(
         "Recurrence replay: completed {}/{} exposures in {:.1f}s",
         completed,
