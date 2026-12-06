@@ -8,6 +8,7 @@ dependencies = [
     "astropy>=8.0.3",
     "boto3>=1.44.8",
     "click>=8.5.1",
+    "duckdb>=2.0.1",
     "geopandas>=1.2.0",
     "h5netcdf>=1.8.3",
     "h5py>=3.16.0",
@@ -31,6 +32,7 @@ build-backend = "hatchling.build"
 
 [project.scripts]
 ar-tracker = "ar_tracker.pipeline.server_pipeline:main"
+ar-archive = "ar_tracker.storage.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ar_tracker"]
