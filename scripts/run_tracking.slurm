@@ -23,7 +23,8 @@ export MKL_NUM_THREADS=1
 export NUMEXPR_NUM_THREADS=1
 export OPENCV_FOR_THREADS_NUM=1
 export MPLCONFIGDIR="${SLURM_TMPDIR:-${TMPDIR:-/tmp}}/ar-tracking-mpl-${SLURM_JOB_ID}"
-mkdir -p "$MPLCONFIGDIR"
+export SUNPY_CONFIGDIR="${SLURM_TMPDIR:-${TMPDIR:-/tmp}}/ar-tracking-sunpy-${SLURM_JOB_ID}"
+mkdir -p "$MPLCONFIGDIR" "$SUNPY_CONFIGDIR"
 
 # FDARP runtime dependencies
 FDARP_BIN="$PWD/FDARP/detection/build/fdarp_detect"
@@ -51,7 +52,8 @@ if ldd "$FDARP_BIN" | grep -q "not found"; then
 fi
 
 # Install/build once before submission; compute nodes can then run without PyPI.
-# Later command-line options override these defaults.
+# Run tracking, independent NOAA association, archive, and analysis by default.
+# Later command-line options override these defaults, including --stage.
 srun --ntasks=1 --cpus-per-task="${SLURM_CPUS_PER_TASK}" \
     uv run --frozen --no-sync python -u main.py \
-    --config configs/tracking_server.toml --workers 16 --prefetch 16 "$@"
+    --config configs/tracking_server.toml --stage all --workers 16 --prefetch 16 "$@"
