@@ -84,6 +84,9 @@ def draw_frame(ax: plt.Axes, output: Path, frame_index: int, lookup: dict) -> No
         label = str(track)
         if "ar_ids" in node:
             label = f"A{','.join(map(str, node['ar_ids']))} / T{track}"
+        if "noaa_ids" in node:
+            noaa = ",".join(map(str, node["noaa_ids"]))
+            label += f"\nNOAA {noaa}" if noaa else f"\n{node['noaa_match_status']}"
         polygon = detection.polygon
         parts = polygon.geoms if hasattr(polygon, "geoms") else [polygon]
         rings = [

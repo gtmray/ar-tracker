@@ -1,1 +1,1 @@
-"""Solar active-region detection, temporal tracking, and recurrence analysis."""
+"""Solar active-region detection and visible-disk temporal tracking."""

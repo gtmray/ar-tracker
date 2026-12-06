@@ -6,10 +6,11 @@ import gzip
 import hashlib
 import json
 import os
+import zlib
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from urllib.error import HTTPError
 
 import click
@@ -20,6 +21,7 @@ import pandas as pd
 import shapely
 from astropy.io import fits
 from astropy.time import Time
+from loguru import logger
 from rasterio.features import shapes
 from rasterio.transform import Affine
 from scipy import ndimage
@@ -104,6 +106,43 @@ def fetch_scheduled(arguments: tuple[str, Path, Path | None]) -> str:
         return "missing"
 
 
+def _read_feature_cache(path: Path) -> dict | None:
+    """Read cached features, treating damaged compressed JSON as a cache miss."""
+    try:
+        record = json.loads(gzip.decompress(path.read_bytes()))
+    except (
+        gzip.BadGzipFile,
+        EOFError,
+        zlib.error,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+    ) as error:
+        logger.warning("Rebuilding unreadable feature cache {}: {}", path, error)
+        return None
+    if not isinstance(record, dict):
+        logger.warning(
+            "Rebuilding unreadable feature cache {}: expected JSON object", path
+        )
+        return None
+    return record
+
+
+def _write_feature_cache(path: Path, record: dict) -> None:
+    """Publish compressed features only after a complete write on the same filesystem."""
+    content = gzip.compress(json.dumps(record).encode(), mtime=0)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = NamedTemporaryFile(
+        dir=path.parent, prefix=f".{path.name}.", suffix=".part", delete=False
+    )
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            stream.write(content)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def prepare_frame(
     cache: Path,
     output: Path,
@@ -134,8 +173,8 @@ def prepare_frame(
         ).encode()
     ).hexdigest()
     if feature_path.exists():
-        cached = json.loads(gzip.decompress(feature_path.read_bytes()))
-        if cached.get("signature") == signature:
+        cached = _read_feature_cache(feature_path)
+        if cached is not None and cached.get("signature") == signature:
             save_frame_vectors(output / "frames" / f"{stamp}.npz", cached)
             return load_frame(feature_path, index)
     if int(metadata.get("qflag", "0")) != 0:
@@ -196,8 +235,7 @@ def prepare_frame(
         regions=count,
         features=features,
     )
-    feature_path.parent.mkdir(parents=True, exist_ok=True)
-    feature_path.write_bytes(gzip.compress(json.dumps(record).encode(), mtime=0))
+    _write_feature_cache(feature_path, record)
     save_frame_vectors(output / "frames" / f"{stamp}.npz", record)
     return load_frame(feature_path, index)
 
