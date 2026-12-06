@@ -67,7 +67,7 @@ def pipeline_logging(output: Path) -> Iterator[None]:
             LOGGER.remove(sink)
 
 
-STAGES = ("prepare", "track", "visualize")
+STAGES = ("prepare", "track", "visualize", "associate", "archive", "analyze")
 
 
 def write_json(path: Path, value: Any) -> None:
@@ -426,6 +426,11 @@ def run_pipeline(
         LOGGER.info("Stage {}: completed ({} files)", name, len(outputs))
 
     selected = STAGES if stage == "all" else STAGES[: STAGES.index(stage) + 1]
+
+    def association_files() -> list[Path]:
+        checkpoint = json.loads((root / "state/associate.json").read_text())
+        return [Path(path) for path in checkpoint["outputs"]]
+
     try:
         for name in selected:
             if name == "prepare":
@@ -454,6 +459,37 @@ def run_pipeline(
                         inputs,
                         lambda key: render_outputs(config, key),
                     )
+            elif name == "associate":
+                from ar_tracker.pipeline.server_postprocessing import associate_sequence
+
+                execute(
+                    name,
+                    {
+                        **resolved["association"],
+                        "dpi": config.analysis.dpi,
+                        "offline": config.execution.offline,
+                    },
+                    [*prepared_files(config), *tracked],
+                    lambda _: associate_sequence(config),
+                )
+            elif name == "archive":
+                from ar_tracker.pipeline.server_postprocessing import archive_sequence
+
+                execute(
+                    name,
+                    {},
+                    [*tracked, tracking / "inventory.csv", *association_files()],
+                    lambda key: archive_sequence(config, key),
+                )
+            elif name == "analyze":
+                from ar_tracker.pipeline.server_postprocessing import analyze_sequence
+
+                execute(
+                    name,
+                    resolved["analysis"],
+                    [*prepared_files(config), *tracked, *association_files()],
+                    lambda key: analyze_sequence(config, key),
+                )
         manifest["status"] = "complete"
     except BaseException as error:
         manifest.update(status="failed", error=f"{type(error).__name__}: {error}")
@@ -485,7 +521,7 @@ def run_pipeline(
 @click.option(
     "--offline",
     is_flag=True,
-    help="Require local LOS caches; never download observations.",
+    help="Require local observation and NOAA SRS caches; never download inputs.",
 )
 @click.option(
     "--force-stage",
@@ -508,7 +544,7 @@ def main(
     force_stage: tuple[str, ...],
     dry_run: bool,
 ) -> None:
-    """Run hourly FDARP tracking and visible-disk figures and animations."""
+    """Run tracking, figures, independent NOAA association, archive, and analysis."""
     try:
         config = load_config(config_path)
         execution = replace(

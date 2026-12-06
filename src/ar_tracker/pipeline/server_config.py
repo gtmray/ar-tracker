@@ -66,7 +66,7 @@ class ExecutionConfig:
 
 @dataclass(frozen=True)
 class VisualConfig:
-    """Saved visible-disk static diagnostics, PNG previews, and bounded GIFs."""
+    """Static diagnostics, accepted-observation PNG previews, and bounded GIFs."""
 
     static_figures: bool = True
     animation: bool = True
@@ -88,6 +88,30 @@ class VisualConfig:
 
 
 @dataclass(frozen=True)
+class AssociationConfig:
+    """Independent NOAA SRS association settings."""
+
+    number_offset: int = 10000
+
+    def __post_init__(self) -> None:
+        _positive_integer("association.number_offset", self.number_offset, 0)
+        if self.number_offset % 10000:
+            raise ValueError("association.number_offset must be a multiple of 10000.")
+
+
+@dataclass(frozen=True)
+class AnalysisConfig:
+    """Separate research report settings."""
+
+    dpi: int = 300
+    examples_per_kind: int = 1
+
+    def __post_init__(self) -> None:
+        _positive_integer("analysis.dpi", self.dpi, 300)
+        _positive_integer("analysis.examples_per_kind", self.examples_per_kind, 0)
+
+
+@dataclass(frozen=True)
 class ServerConfig:
     """Complete resolved configuration; settings retain notebook defaults."""
 
@@ -96,6 +120,8 @@ class ServerConfig:
     execution: ExecutionConfig = field(default_factory=ExecutionConfig)
     tracking: TemporalSettings = field(default_factory=TemporalSettings)
     visuals: VisualConfig = field(default_factory=VisualConfig)
+    association: AssociationConfig = field(default_factory=AssociationConfig)
+    analysis: AnalysisConfig = field(default_factory=AnalysisConfig)
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON-compatible snapshot of all resolved defaults."""
@@ -182,4 +208,6 @@ def load_config(path: Path) -> ServerConfig:
         execution=_section(ExecutionConfig, values.get("execution", {})),
         tracking=_section(TemporalSettings, values.get("tracking", {})),
         visuals=_section(VisualConfig, values.get("visuals", {})),
+        association=_section(AssociationConfig, values.get("association", {})),
+        analysis=_section(AnalysisConfig, values.get("analysis", {})),
     )

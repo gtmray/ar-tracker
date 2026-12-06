@@ -24,14 +24,22 @@ def main() -> None:
 )
 @click.option("--archive", type=click.Path(file_okay=False, path_type=Path), required=True)
 @click.option("--run-id", required=True, help="New immutable snapshot name.")
+@click.option(
+    "--association",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="Independent NOAA association directory for one tracking source.",
+)
 def export_command(
     tracking: tuple[Path, ...],
     archive: Path,
     run_id: str,
+    association: Path | None,
 ) -> None:
     """Import completed visible-disk tracking runs."""
     try:
-        destination = export_archive(list(tracking), archive, run_id)
+        destination = export_archive(
+            list(tracking), archive, run_id, association=association,
+        )
     except (OSError, ValueError, KeyError, duckdb.Error) as error:
         raise click.ClickException(str(error)) from error
     click.echo(f"Saved archive snapshot: {destination}")

@@ -85,6 +85,8 @@ def export_archive(
     tracking_paths: list[Path],
     archive: Path,
     run_id: str,
+    *,
+    association: Path | None = None,
 ) -> Path:
     """Publish a new snapshot without changing source runs or prior snapshots.
 
@@ -96,6 +98,8 @@ def export_archive(
         Destination root, independent of source directories.
     run_id : str
         Unique snapshot name. Existing snapshots cannot be overwritten.
+    association : pathlib.Path, optional
+        Independent NOAA association directory for a single tracking source.
 
     Returns
     -------
@@ -110,6 +114,8 @@ def export_archive(
     sources = [path.resolve() for path in tracking_paths]
     if not sources or len({path.name for path in sources}) != len(sources):
         raise ValueError("Provide tracking directories with unique names.")
+    if association is not None and len(sources) != 1:
+        raise ValueError("A NOAA association directory requires one tracking source.")
     archive = archive.resolve()
     destination = archive / run_id
     if destination.exists():
@@ -206,6 +212,21 @@ def export_archive(
         if path.exists():
             record(path)
             metadata[f"{source.name}_pipeline"] = json.loads(path.read_text())
+
+        if association is not None:
+            path = association / "validation_manifest.json"
+            record(path)
+            validation = json.loads(path.read_text())
+            for name, expected in validation["tracking_sha256"].items():
+                tracked = source / name
+                record(tracked)
+                if _checksum(tracked) != expected:
+                    raise ValueError("NOAA association belongs to a different tracking run.")
+            metadata[f"{source.name}_noaa"] = validation
+            for name in ("validated_nodes", "noaa_events", "noaa_candidates"):
+                path = association / f"{name}.csv"
+                record(path)
+                add(name, _read_csv(path), source.name)
 
     archive.mkdir(parents=True, exist_ok=True)
     staging = Path(mkdtemp(prefix=".staging-", dir=archive))

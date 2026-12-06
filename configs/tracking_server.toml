@@ -38,8 +38,16 @@ solver_time_limit_seconds = 7200.0
 [visuals]
 static_figures = true
 animation = true
-# One preview per scheduled timestamp, including missing/rejected observations.
+# Sample scheduled timestamps; skip missing/rejected observations in animations.
 frame_stride = 1
 image_size_px = 640
 gif_chunk_frames = 120
 duration_ms = 150
+
+[association]
+# Prefix for four-digit SRS numbers; appropriate for this 2014 sequence.
+number_offset = 10000
+
+[analysis]
+dpi = 300
+examples_per_kind = 1

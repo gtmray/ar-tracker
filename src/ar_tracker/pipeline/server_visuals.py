@@ -11,7 +11,7 @@ from ar_tracker.pipeline.server_config import ServerConfig
 
 
 def render_animation(config: ServerConfig, key: str) -> list[Path]:
-    """Save scheduled-frame PNGs and GIF chunks without retaining the full movie.
+    """Save accepted-frame PNGs and GIF chunks without retaining the full movie.
 
     Parameters
     ----------
@@ -43,7 +43,19 @@ def render_animation(config: ServerConfig, key: str) -> list[Path]:
     lineage = json.loads((tracking / "lineage.json").read_text())
     lookup = {node["node_id"]: node for node in lineage["nodes"]}
     inventory = pd.read_csv(tracking / "inventory.csv").set_index("frame")
-    selected = list(range(0, config.sequence.count, visual.frame_stride))
+    sampled = inventory.loc[
+        list(range(0, config.sequence.count, visual.frame_stride))
+    ]
+    accepted = sampled.status.eq("ok")
+    selected = sampled.index[accepted].tolist()
+    skipped = sampled.loc[~accepted].reset_index()[
+        ["frame", "timestamp", "status"]
+    ].to_dict("records")
+    LOGGER.info(
+        "Animation: {} accepted frames; skipping {} unavailable/rejected observations",
+        len(selected),
+        len(skipped),
+    )
     paths, records = [], []
     for number, index in enumerate(selected):
         path = previews / f"frame_{index:06d}.png"
@@ -119,6 +131,8 @@ def render_animation(config: ServerConfig, key: str) -> list[Path]:
             "input_key": key,
             "scheduled_frames": config.sequence.count,
             "rendered_frames": len(selected),
+            "frame_policy": "Accepted observations only; fixed-speed playback with original UTC labels",
+            "skipped_frames": skipped,
             "stride": visual.frame_stride,
             "duration_ms": visual.duration_ms,
             "image_size_px": visual.image_size_px,
