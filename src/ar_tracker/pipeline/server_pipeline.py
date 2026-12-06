@@ -1,4 +1,4 @@
-"""Resumable, bounded-concurrency execution of the recurrence notebook pipeline."""
+"""Resumable, bounded-concurrency execution of visible-disk tracking."""
 
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ def pipeline_logging(output: Path) -> Iterator[None]:
             LOGGER.remove(sink)
 
 
-STAGES = ("prepare", "track", "recurrence", "analysis", "visualize")
+STAGES = ("prepare", "track", "visualize", "associate", "archive", "analyze")
 
 
 def write_json(path: Path, value: Any) -> None:
@@ -323,25 +323,6 @@ def track_sequence(config: ServerConfig) -> list[Path]:
     ]
 
 
-def associate_sequence(config: ServerConfig) -> list[Path]:
-    """Build recurrence evidence, alternatives, and persistent families."""
-    from ar_tracker.recurrence.recurrence_workflow import run_recurrence
-
-    output = config.storage.output / "association"
-    run_recurrence(
-        [config.storage.output / "visible_tracking"], output, config.recurrence
-    )
-    return sorted(
-        path
-        for path in output.rglob("*")
-        if path.is_file()
-        and not {"review", "figures", "catalog_reference", "sensitivity"}.intersection(
-            path.relative_to(output).parts
-        )
-        and path.name != "catalog_validation.csv"
-    )
-
-
 def _code_fingerprint() -> str:
     directory = Path(__file__).resolve().parents[1]
     files = [*directory.rglob("*.py"), *directory.rglob("*.html")]
@@ -384,7 +365,6 @@ def run_pipeline(
     write_json(root / "resolved_config.json", resolved)
     write_json(root / "run_manifest.json", manifest)
     tracking = root / "visible_tracking"
-    association = root / "association"
     tracked = [
         tracking / name
         for name in (
@@ -446,6 +426,11 @@ def run_pipeline(
         LOGGER.info("Stage {}: completed ({} files)", name, len(outputs))
 
     selected = STAGES if stage == "all" else STAGES[: STAGES.index(stage) + 1]
+
+    def association_files() -> list[Path]:
+        checkpoint = json.loads((root / "state/associate.json").read_text())
+        return [Path(path) for path in checkpoint["outputs"]]
+
     try:
         for name in selected:
             if name == "prepare":
@@ -463,62 +448,48 @@ def run_pipeline(
                     prepared_files(config),
                     lambda _: track_sequence(config),
                 )
-            elif name == "recurrence":
-                execute(
-                    name,
-                    resolved["recurrence"],
-                    [*prepared_files(config), *tracked],
-                    lambda _: associate_sequence(config),
-                )
-            elif name == "analysis" and config.sensitivity.enabled:
-                from ar_tracker.pipeline.server_analysis import run_sensitivity
-
-                execute(
-                    name,
-                    {
-                        "sensitivity": resolved["sensitivity"],
-                        "recurrence": resolved["recurrence"],
-                    },
-                    [
-                        *prepared_files(config),
-                        *tracked,
-                        association / "recurrence_config.json",
-                    ],
-                    lambda _: run_sensitivity(config),
-                )
             elif name == "visualize":
                 from ar_tracker.pipeline.server_visuals import render_outputs
 
-                evidence = sorted((association / "evidence").rglob("*"))
-                inputs = [
-                    *prepared_files(config),
-                    *tracked,
-                    *(
-                        association / filename
-                        for filename in (
-                            "passages.csv",
-                            "candidates.csv",
-                            "families.csv",
-                            "observations.csv",
-                            "nodes.csv",
-                        )
-                    ),
-                    association / "recurrence_config.json",
-                    *(path for path in evidence if path.is_file()),
-                ]
-                if any(
-                    (
-                        config.visuals.static_figures,
-                        config.visuals.review_html,
-                        config.visuals.animation,
-                    )
-                ):
+                inputs = [*prepared_files(config), *tracked]
+                if config.visuals.static_figures or config.visuals.animation:
                     execute(
                         name,
                         resolved["visuals"],
                         inputs,
                         lambda key: render_outputs(config, key),
                     )
+            elif name == "associate":
+                from ar_tracker.pipeline.server_postprocessing import associate_sequence
+
+                execute(
+                    name,
+                    {
+                        **resolved["association"],
+                        "dpi": config.analysis.dpi,
+                        "offline": config.execution.offline,
+                    },
+                    [*prepared_files(config), *tracked],
+                    lambda _: associate_sequence(config),
+                )
+            elif name == "archive":
+                from ar_tracker.pipeline.server_postprocessing import archive_sequence
+
+                execute(
+                    name,
+                    {},
+                    [*tracked, tracking / "inventory.csv", *association_files()],
+                    lambda key: archive_sequence(config, key),
+                )
+            elif name == "analyze":
+                from ar_tracker.pipeline.server_postprocessing import analyze_sequence
+
+                execute(
+                    name,
+                    resolved["analysis"],
+                    [*prepared_files(config), *tracked, *association_files()],
+                    lambda key: analyze_sequence(config, key),
+                )
         manifest["status"] = "complete"
     except BaseException as error:
         manifest.update(status="failed", error=f"{type(error).__name__}: {error}")
@@ -550,7 +521,7 @@ def run_pipeline(
 @click.option(
     "--offline",
     is_flag=True,
-    help="Require local LOS caches; never download observations.",
+    help="Require local observation and NOAA SRS caches; never download inputs.",
 )
 @click.option(
     "--force-stage",
@@ -573,7 +544,7 @@ def main(
     force_stage: tuple[str, ...],
     dry_run: bool,
 ) -> None:
-    """Run hourly FDARP tracking, recurrence, and saved notebook visuals."""
+    """Run tracking, figures, independent NOAA association, archive, and analysis."""
     try:
         config = load_config(config_path)
         execution = replace(
