@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from itertools import combinations
+from time import perf_counter
+from typing import Literal
 
 import astropy.units as u
 import numpy as np
@@ -132,7 +134,9 @@ def rotate_polygon(
     coordinates = shapely.get_coordinates(polygon)
     surface = old.pixel_to_world(coordinates[:, 0], coordinates[:, 1])
     initial_lon = surface.lon.to_value(u.deg)
-    motion = howard_rate(surface.lat.to_value(u.deg), frame_time="synodic") * elapsed_days
+    motion = (
+        howard_rate(surface.lat.to_value(u.deg), frame_time="synodic") * elapsed_days
+    )
 
     # A complete far-side passage must not wrap back into a visible match.
     fractions = (
@@ -178,7 +182,7 @@ def similarity(
 
 
 def build_hypotheses(
-    frames: list[ARFrame], settings: TemporalSettings
+    frames: list[ARFrame], settings: TemporalSettings, *, predict_rotation: bool = True
 ) -> tuple[list[Event], pd.DataFrame]:
     """Create continuation/gap edges and bounded split/merge hyperedges.
 
@@ -246,7 +250,12 @@ def build_hypotheses(
                 continue
             missing = new.index - old.index - 1
             projected = {
-                d.node_id: rotate_polygon(d.polygon, old.geometry, new.geometry, days)
+                d.node_id: rotate_polygon(
+                    d.polygon,
+                    old.geometry,
+                    new.geometry,
+                    days if predict_rotation else 0.0,
+                )
                 for d in old.detections
             }
             pairs = []
@@ -353,8 +362,77 @@ def build_hypotheses(
     return events, pd.DataFrame(candidates, columns=columns)
 
 
+def event_slots(event: Event) -> frozenset[tuple[str, str]]:
+    """Return every incoming/outgoing slot consumed by an atomic event."""
+    slots = {(node, "out") for node in event.parents}
+    slots.update((node, "in") for node in event.children)
+    if event.component_events:
+        internal = (
+            {
+                node
+                for part in event.component_events
+                for node in (*part.parents, *part.children)
+            }
+            - set(event.parents)
+            - set(event.children)
+        )
+        slots.update(
+            (node, direction) for node in internal for direction in ("in", "out")
+        )
+    return frozenset(slots)
+
+
+def greedy_events(hypotheses: list[Event]) -> np.ndarray:
+    """Select feasible events by descending savings over unmatched endpoints.
+
+    Notes
+    -----
+    The baseline uses the same event costs and slot constraints as the ILP.
+    Each candidate's savings are the costs of the singleton appearance and
+    disappearance alternatives it replaces, minus its own cost. Positive
+    savings are considered in descending order, with generation order breaking
+    ties. Remaining slots receive their singleton alternatives. Grouped events
+    reserve both slots of their internal detections.
+    """
+    slots = [event_slots(event) for event in hypotheses]
+    defaults: dict[tuple[str, str], int] = {}
+    for index, (event, used) in enumerate(zip(hypotheses, slots, strict=True)):
+        if event.kind in {"appearance", "disappearance"} and len(used) == 1:
+            slot = next(iter(used))
+            if slot in defaults:
+                raise ValueError(
+                    "Each detection slot needs exactly one singleton alternative."
+                )
+            defaults[slot] = index
+    if any(slot not in defaults for used in slots for slot in used):
+        raise ValueError("Every event slot needs a singleton alternative.")
+    ranked = []
+    for index, (event, used) in enumerate(zip(hypotheses, slots, strict=True)):
+        if len(used) > 1:
+            saving = (
+                sum(hypotheses[defaults[slot]].cost for slot in sorted(used))
+                - event.cost
+            )
+            if saving > 0:
+                ranked.append((-saving, index))
+    occupied: set[tuple[str, str]] = set()
+    chosen = np.zeros(len(hypotheses), dtype=int)
+    for _, index in sorted(ranked):
+        if not occupied.intersection(slots[index]):
+            chosen[index] = 1
+            occupied.update(slots[index])
+    for slot, index in defaults.items():
+        if slot not in occupied:
+            chosen[index] = 1
+    return chosen
+
+
 def solve_events(
-    frames: list[ARFrame], settings: TemporalSettings | None = None
+    frames: list[ARFrame],
+    settings: TemporalSettings | None = None,
+    *,
+    selection: Literal["ilp", "greedy"] = "ilp",
+    predict_rotation: bool = True,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict]:
     """Solve all frames jointly and build a temporal DAG with track segments.
 
@@ -376,7 +454,13 @@ def solve_events(
         Solver certificate and settings-independent objective diagnostics.
     """
     settings = settings or TemporalSettings()
-    hypotheses, candidates = build_hypotheses(frames, settings)
+    if selection not in {"ilp", "greedy"}:
+        raise ValueError("Selection must be ilp or greedy.")
+    started = perf_counter()
+    hypotheses, candidates = build_hypotheses(
+        frames, settings, predict_rotation=predict_rotation
+    )
+    generated = perf_counter()
     detections = [d for f in frames for d in f.detections]
     if not detections:
         raise ValueError("No active-region detections in the requested window.")
@@ -384,36 +468,35 @@ def solve_events(
     rows, cols = [], []
     count = len(detections)
     for col, event in enumerate(hypotheses):
-        for node in event.parents:
-            rows.append(count + lookup[node])
+        for node, direction in sorted(event_slots(event)):
+            rows.append(lookup[node] + (count if direction == "out" else 0))
             cols.append(col)
-        for node in event.children:
-            rows.append(lookup[node])
-            cols.append(col)
-        if event.component_events:
-            internal = (
-                {n for e in event.component_events for n in (*e.parents, *e.children)}
-                - set(event.parents)
-                - set(event.children)
-            )
-            for node in internal:
-                rows.extend([lookup[node], count + lookup[node]])
-                cols.extend([col, col])
     matrix = coo_matrix(
         (np.ones(len(rows)), (rows, cols)), shape=(2 * count, len(hypotheses))
     ).tocsc()
-    result = milp(
-        c=np.array([e.cost for e in hypotheses]),
-        integrality=np.ones(len(hypotheses)),
-        bounds=Bounds(0, 1),
-        constraints=LinearConstraint(matrix, 1, 1),
-        options={"time_limit": settings.solver_time_limit_seconds, "mip_rel_gap": 0.0},
-    )
-    if not result.success or result.x is None:
-        raise RuntimeError(
-            f"Global tracking did not reach optimality: {result.message}"
+    constructed = perf_counter()
+    costs = np.array([event.cost for event in hypotheses])
+    if selection == "ilp":
+        result = milp(
+            c=costs,
+            integrality=np.ones(len(hypotheses)),
+            bounds=Bounds(0, 1),
+            constraints=LinearConstraint(matrix, 1, 1),
+            options={
+                "time_limit": settings.solver_time_limit_seconds,
+                "mip_rel_gap": 0.0,
+            },
         )
-    chosen = np.rint(result.x).astype(int)
+        if not result.success or result.x is None:
+            raise RuntimeError(
+                f"Global tracking did not reach optimality: {result.message}"
+            )
+        chosen = np.rint(result.x).astype(int)
+        status, mip_gap = str(result.message), float(result.mip_gap)
+    else:
+        chosen = greedy_events(hypotheses)
+        status, mip_gap = "Feasible greedy selection; no optimality certificate", None
+    optimized = perf_counter()
     if not np.array_equal(matrix @ chosen, np.ones(2 * count)):
         raise RuntimeError("Selected events violate detection entry/exit conservation.")
     chosen_events = [e for e, take in zip(hypotheses, chosen, strict=True) if take]
@@ -497,9 +580,11 @@ def solve_events(
             )
         )
     audit = dict(
-        status=result.message,
-        objective=float(result.fun),
-        mip_gap=float(result.mip_gap),
+        status=status,
+        objective=float(costs @ chosen),
+        mip_gap=mip_gap,
+        selection=selection,
+        predict_rotation=predict_rotation,
         hypotheses=len(hypotheses),
         selected_events=len(selected),
         selected_associations=len(chosen_events),
@@ -514,6 +599,13 @@ def solve_events(
     node_table, event_table = annotate_identities(
         pd.DataFrame(records), pd.DataFrame(event_records), frames, settings
     )
+    audit["timing_seconds"] = {
+        "candidate_generation": generated - started,
+        "constraint_construction": constructed - generated,
+        "event_selection": optimized - constructed,
+        "lineage_and_identity": perf_counter() - optimized,
+        "tracking_total": perf_counter() - started,
+    }
     return (
         node_table,
         event_table,
