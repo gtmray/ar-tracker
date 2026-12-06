@@ -22,20 +22,16 @@ def main() -> None:
     multiple=True,
     required=True,
 )
-@click.option(
-    "--recurrence", type=click.Path(exists=True, file_okay=False, path_type=Path)
-)
 @click.option("--archive", type=click.Path(file_okay=False, path_type=Path), required=True)
 @click.option("--run-id", required=True, help="New immutable snapshot name.")
 def export_command(
     tracking: tuple[Path, ...],
-    recurrence: Path | None,
     archive: Path,
     run_id: str,
 ) -> None:
-    """Import completed tracking runs and optional recurrence evidence."""
+    """Import completed visible-disk tracking runs."""
     try:
-        destination = export_archive(list(tracking), archive, run_id, recurrence)
+        destination = export_archive(list(tracking), archive, run_id)
     except (OSError, ValueError, KeyError, duckdb.Error) as error:
         raise click.ClickException(str(error)) from error
     click.echo(f"Saved archive snapshot: {destination}")

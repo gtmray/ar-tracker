@@ -11,7 +11,6 @@ from typing import Any
 
 import pandas as pd
 
-from ar_tracker.recurrence.recurrence import RecurrenceSettings
 from ar_tracker.tracking.temporal import TemporalSettings
 
 
@@ -67,11 +66,9 @@ class ExecutionConfig:
 
 @dataclass(frozen=True)
 class VisualConfig:
-    """Saved static diagnostics, HTML reviews, PNG previews, and bounded GIFs."""
+    """Saved visible-disk static diagnostics, PNG previews, and bounded GIFs."""
 
     static_figures: bool = True
-    review_html: bool = True
-    review_static_images: bool = False
     animation: bool = True
     frame_stride: int = 1
     gif_chunk_frames: int = 120
@@ -81,8 +78,6 @@ class VisualConfig:
     def __post_init__(self) -> None:
         for name in (
             "static_figures",
-            "review_html",
-            "review_static_images",
             "animation",
         ):
             if type(getattr(self, name)) is not bool:
@@ -93,32 +88,6 @@ class VisualConfig:
 
 
 @dataclass(frozen=True)
-class SensitivityConfig:
-    """Optional notebook-style threshold sweeps and magnetic-alignment ablation."""
-
-    enabled: bool = False
-    compare_unaligned: bool = True
-    score_thresholds: tuple[float, ...] = (0.55, 0.65, 0.70, 0.80)
-    magnetic_thresholds: tuple[float, ...] = (0.40, 0.50, 0.60)
-
-    def __post_init__(self) -> None:
-        if type(self.enabled) is not bool or type(self.compare_unaligned) is not bool:
-            raise TypeError("Sensitivity enabled/compare_unaligned must be booleans.")
-        for name in ("score_thresholds", "magnetic_thresholds"):
-            values = getattr(self, name)
-            if not isinstance(values, (list, tuple)) or not values:
-                raise ValueError(f"sensitivity.{name} must be a nonempty array.")
-            if any(
-                type(value) not in (int, float)
-                or not math.isfinite(value)
-                or not 0 < value <= 1
-                for value in values
-            ):
-                raise ValueError(f"sensitivity.{name} values must be in (0, 1].")
-            object.__setattr__(self, name, tuple(dict.fromkeys(values)))
-
-
-@dataclass(frozen=True)
 class ServerConfig:
     """Complete resolved configuration; settings retain notebook defaults."""
 
@@ -126,9 +95,7 @@ class ServerConfig:
     storage: StorageConfig = field(default_factory=StorageConfig)
     execution: ExecutionConfig = field(default_factory=ExecutionConfig)
     tracking: TemporalSettings = field(default_factory=TemporalSettings)
-    recurrence: RecurrenceSettings = field(default_factory=RecurrenceSettings)
     visuals: VisualConfig = field(default_factory=VisualConfig)
-    sensitivity: SensitivityConfig = field(default_factory=SensitivityConfig)
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON-compatible snapshot of all resolved defaults."""
@@ -214,7 +181,5 @@ def load_config(path: Path) -> ServerConfig:
         ),
         execution=_section(ExecutionConfig, values.get("execution", {})),
         tracking=_section(TemporalSettings, values.get("tracking", {})),
-        recurrence=_section(RecurrenceSettings, values.get("recurrence", {})),
         visuals=_section(VisualConfig, values.get("visuals", {})),
-        sensitivity=_section(SensitivityConfig, values.get("sensitivity", {})),
     )

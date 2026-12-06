@@ -35,32 +35,11 @@ branch_divergence_px = 5.0
 # The global solve retains the notebook's zero-gap optimality requirement.
 solver_time_limit_seconds = 7200.0
 
-[recurrence]
-# Remaining RecurrenceSettings retain notebook defaults; all fields are accepted.
-min_observations = 3
-# Keep eastern returns pending while reliable evidence accumulates.
-return_wait_days = 7.0
-min_gap_days = 8.0
-max_gap_days = 40.0
-min_score = 0.70
-min_magnetic_similarity = 0.50
-max_magnetic_shift_deg = 5.0
-
 [visuals]
 static_figures = true
-review_html = true
-review_static_images = false
 animation = true
 # One preview per scheduled timestamp, including missing/rejected observations.
 frame_stride = 1
 image_size_px = 640
 gif_chunk_frames = 120
 duration_ms = 150
-
-[sensitivity]
-# Optional notebook threshold sweeps and alignment ablation across all pairs.
-# Disable for the initial scale test to avoid repeating recurrence matching.
-enabled = false
-compare_unaligned = true
-score_thresholds = [0.55, 0.65, 0.70, 0.80]
-magnetic_thresholds = [0.40, 0.50, 0.60]

@@ -17,15 +17,6 @@ import pandas as pd
 
 SCHEMA_VERSION = 1
 TRACKING_TABLES = ("inventory", "candidates")
-RECURRENCE_TABLES = (
-    "passages",
-    "candidates",
-    "families",
-    "observations",
-    "nodes",
-    "decision_history",
-    "returning_fragments",
-)
 
 
 def _checksum(path: Path) -> str:
@@ -94,7 +85,6 @@ def export_archive(
     tracking_paths: list[Path],
     archive: Path,
     run_id: str,
-    recurrence: Path | None = None,
 ) -> Path:
     """Publish a new snapshot without changing source runs or prior snapshots.
 
@@ -106,8 +96,6 @@ def export_archive(
         Destination root, independent of source directories.
     run_id : str
         Unique snapshot name. Existing snapshots cannot be overwritten.
-    recurrence : pathlib.Path, optional
-        Recurrence output whose configured source runs match tracking_paths.
 
     Returns
     -------
@@ -126,11 +114,7 @@ def export_archive(
     destination = archive / run_id
     if destination.exists():
         raise FileExistsError(f"Snapshot already exists: {destination}")
-    recurrence = recurrence.resolve() if recurrence is not None else None
-    for source in [
-        *sources,
-        *([recurrence] if recurrence is not None else []),
-    ]:
+    for source in sources:
         if archive.is_relative_to(source) or source.is_relative_to(archive):
             raise ValueError(
                 "Archive and source directories must be separate."
@@ -223,28 +207,6 @@ def export_archive(
             record(path)
             metadata[f"{source.name}_pipeline"] = json.loads(path.read_text())
 
-    if recurrence is not None:
-        config_path = recurrence / "recurrence_config.json"
-        record(config_path)
-        config = json.loads(config_path.read_text())
-        if {Path(path).resolve() for path in config["source_runs"]} != set(
-            sources
-        ):
-            raise ValueError(
-                "Recurrence source runs must match the imported tracking runs."
-            )
-        for uri, checksum in config.get("input_sha256", {}).items():
-            input_path = Path(uri).resolve()
-            record(input_path)
-            if inputs[input_path.as_uri()] != checksum:
-                raise ValueError(f"Recurrence input has changed: {uri}")
-        metadata["recurrence"] = config
-        for name in RECURRENCE_TABLES:
-            path = recurrence / f"{name}.csv"
-            if path.exists():
-                record(path)
-                add(f"recurrence_{name}", _read_csv(path))
-
     archive.mkdir(parents=True, exist_ok=True)
     staging = Path(mkdtemp(prefix=".staging-", dir=archive))
     try:
@@ -255,9 +217,6 @@ def export_archive(
             "tracking_sources": {
                 source.name: source.as_uri() for source in sources
             },
-            "recurrence_source": (
-                recurrence.as_uri() if recurrence is not None else None
-            ),
             "inputs": inputs,
             "metadata": metadata,
             "tables": {},

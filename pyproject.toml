@@ -1,7 +1,7 @@
 [project]
 name = "ar-tracking"
 version = "0.1.0"
-description = "Solar active-region tracking and recurrence association from HMI magnetograms"
+description = "Solar active-region visible-disk tracking from HMI magnetograms"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [

@@ -130,36 +130,17 @@ def render_animation(config: ServerConfig, key: str) -> list[Path]:
 
 
 def render_outputs(config: ServerConfig, key: str) -> list[Path]:
-    """Save notebook static diagnostics, exhaustive HTML reviews, and animation."""
+    """Save visible-disk static diagnostics and animation."""
     import matplotlib
 
     matplotlib.use("Agg")
-    import pandas as pd
-
-    from ar_tracker.recurrence.recurrence_review import build_review_galleries, render_sequence_diagnostics
     from ar_tracker.pipeline.server_pipeline import write_json
     from ar_tracker.visualization.temporal_figures import render_figures
 
     root = config.storage.output
-    association = root / "association"
     outputs = []
     if config.visuals.static_figures:
         outputs.extend(render_figures(root / "visible_tracking", animate=False))
-        passages = pd.read_csv(association / "passages.csv")
-        if not passages.empty:
-            outputs.extend(
-                render_sequence_diagnostics(
-                    association, cadence_minutes=config.sequence.cadence_minutes
-                )
-            )
-    if config.visuals.review_html:
-        build_review_galleries(
-            association, static_images=config.visuals.review_static_images
-        )
-    if config.visuals.static_figures or config.visuals.review_html:
-        outputs.extend(
-            path for path in (association / "review").rglob("*") if path.is_file()
-        )
     if config.visuals.animation:
         outputs.extend(render_animation(config, key))
     manifest = root / "visuals_manifest.json"
