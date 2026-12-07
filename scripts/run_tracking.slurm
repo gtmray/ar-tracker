@@ -56,4 +56,4 @@ fi
 # Later command-line options override these defaults, including --stage.
 srun --ntasks=1 --cpus-per-task="${SLURM_CPUS_PER_TASK}" \
     uv run --frozen --no-sync python -u main.py \
-    --config configs/tracking_server.toml --stage all --workers 16 --prefetch 16 "$@"
+    --config configs/tracking_server.toml --stage all "$@"
