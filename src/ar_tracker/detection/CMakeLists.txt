@@ -7,14 +7,28 @@ find_package(OpenCV REQUIRED COMPONENTS core imgproc)
 find_package(HDF5 REQUIRED COMPONENTS CXX)
 find_package(yaml-cpp REQUIRED)
 
-# CFITSIO ships no CMake config; search the usual prefixes (Homebrew, /usr/local, /usr).
+set(CFITSIO_ROOT "" CACHE PATH "CFITSIO installation prefix")
+set(_cfitsio_prefixes
+  "${CFITSIO_ROOT}"
+  "$ENV{CFITSIO_ROOT}"
+  "$ENV{HOME}/.local/cfitsio"
+  "$ENV{HOME}/.local")
+
 find_path(CFITSIO_INCLUDE_DIR fitsio.h
-  HINTS /opt/homebrew/include /usr/local/include /usr/include
-  PATH_SUFFIXES cfitsio)
+  HINTS ${_cfitsio_prefixes}
+  PATHS /opt/homebrew /usr/local /usr
+  PATH_SUFFIXES include include/cfitsio)
 find_library(CFITSIO_LIBRARY NAMES cfitsio
-  HINTS /opt/homebrew/lib /usr/local/lib /usr/lib /usr/lib/x86_64-linux-gnu)
+  HINTS ${_cfitsio_prefixes}
+  PATHS /opt/homebrew /usr/local /usr
+  PATH_SUFFIXES lib lib64 "lib/${CMAKE_LIBRARY_ARCHITECTURE}")
 if(NOT CFITSIO_INCLUDE_DIR OR NOT CFITSIO_LIBRARY)
-  message(FATAL_ERROR "CFITSIO not found. Install it (brew install cfitsio / apt install libcfitsio-dev).")
+  message(FATAL_ERROR
+    "CFITSIO headers and library were not found. Load your cluster's CFITSIO module "
+    "or set -DCFITSIO_ROOT=/path/to/cfitsio. You can also set "
+    "-DCFITSIO_INCLUDE_DIR=/path/to/include and "
+    "-DCFITSIO_LIBRARY=/path/to/libcfitsio.so explicitly. "
+    "Both fitsio.h and a compiled CFITSIO library are required.")
 endif()
 
 add_library(ar_detector_core STATIC

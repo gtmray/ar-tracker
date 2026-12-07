@@ -26,32 +26,90 @@ export MPLCONFIGDIR="${SLURM_TMPDIR:-${TMPDIR:-/tmp}}/ar-tracking-mpl-${SLURM_JO
 export SUNPY_CONFIGDIR="${SLURM_TMPDIR:-${TMPDIR:-/tmp}}/ar-tracking-sunpy-${SLURM_JOB_ID}"
 mkdir -p "$MPLCONFIGDIR" "$SUNPY_CONFIGDIR"
 
-# AR/PIL detector runtime dependencies
-DETECTOR_BIN="$PWD/src/ar_tracker/detection/build/ar_detect"
-
 if [[ -n "${AR_TRACKING_DETECTOR_MODULES:-}" ]]; then
     read -r -a detector_modules <<< "$AR_TRACKING_DETECTOR_MODULES"
     module load "${detector_modules[@]}"
 fi
 
-export LD_LIBRARY_PATH="$HOME/.local/opencv/lib:$HOME/.local/cfitsio/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$HOME/.local/detector-libs:$HOME/.local/opencv/lib:$HOME/.local/cfitsio/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 if [[ -n "${AR_TRACKING_DETECTOR_LIBRARY_PATH:-}" ]]; then
     export LD_LIBRARY_PATH="$AR_TRACKING_DETECTOR_LIBRARY_PATH:$LD_LIBRARY_PATH"
 fi
 
-export LD_LIBRARY_PATH="$HOME/.local/detector-libs:$HOME/.local/opencv/lib:$HOME/.local/cfitsio/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-
 echo "Running on $(hostname)"
-echo "AR/PIL detector runtime libraries:"
-ldd "$DETECTOR_BIN"
 
-if ldd "$DETECTOR_BIN" | grep -q "not found"; then
+DETECTOR_SOURCE="$PWD/src/ar_tracker/detection"
+DETECTOR_BUILD="$DETECTOR_SOURCE/build"
+DETECTOR_BIN="$DETECTOR_BUILD/ar_detect"
+
+echo "Synchronizing Python dependencies"
+uv sync --frozen
+
+if [[ -n "${AR_TRACKING_DETECTOR_BINARY:-}" ]]; then
+    DETECTOR_BIN="$(uv run --frozen --no-sync python -c \
+        'from ar_tracker.detection import detector_executable; print(detector_executable())')"
+    export AR_TRACKING_DETECTOR_BINARY="$DETECTOR_BIN"
+    echo "Using selected detector executable: $DETECTOR_BIN"
+else
+    echo "Configuring AR/PIL detector"
+    if ! uv run --frozen --no-sync cmake -S "$DETECTOR_SOURCE" -B "$DETECTOR_BUILD"; then
+        echo "ERROR: Detector configuration failed. Compiler diagnostics follow:" >&2
+        uv run --frozen --no-sync python - "$DETECTOR_BUILD" <<'DIAGNOSTICS' || true
+from pathlib import Path
+import sys
+
+build = Path(sys.argv[1])
+cache = build / "CMakeCache.txt"
+if cache.is_file():
+    print("Selected compiler and dependency paths:")
+    for line in cache.read_text(errors="replace").splitlines():
+        if line.startswith(("CMAKE_CXX_COMPILER:", "HDF5_", "OpenCV_DIR:", "CFITSIO_")):
+            print(line)
+
+for name in ("CMakeConfigureLog.yaml", "CMakeError.log"):
+    path = build / "CMakeFiles" / name
+    if not path.is_file():
+        continue
+    lines = path.read_text(errors="replace").splitlines()[-2000:]
+    hits = [index for index, line in enumerate(lines) if "hdf5" in line.lower() or "h5c++" in line]
+    if hits:
+        print(f"HDF5 diagnostics from {path}:")
+        selected = set()
+        for index in hits[-4:]:
+            selected.update(range(max(0, index - 5), min(len(lines), index + 60)))
+        for index in sorted(selected):
+            print(lines[index])
+    else:
+        print(f"Recent diagnostics from {path}:")
+        print("\n".join(lines[-80:]))
+DIAGNOSTICS
+        exit 1
+    fi
+
+    echo "Building AR/PIL detector with ${SLURM_CPUS_PER_TASK} allocated CPUs"
+    uv run --frozen --no-sync cmake --build "$DETECTOR_BUILD" \
+        --parallel "$SLURM_CPUS_PER_TASK"
+fi
+
+if [[ ! -x "$DETECTOR_BIN" ]]; then
+    echo "ERROR: Detector executable is missing or not executable: $DETECTOR_BIN" >&2
+    exit 1
+fi
+
+echo "AR/PIL detector runtime libraries:"
+if ! detector_libraries="$(ldd "$DETECTOR_BIN" 2>&1)"; then
+    echo "$detector_libraries" >&2
+    echo "ERROR: Cannot inspect the detector's libraries. Check the executable and loaded library modules." >&2
+    exit 1
+fi
+printf '%s\n' "$detector_libraries"
+
+if [[ "$detector_libraries" == *"not found"* ]]; then
     echo "ERROR: AR/PIL detector has missing shared libraries."
     exit 1
 fi
 
-# Install/build once before submission; compute nodes can then run without PyPI.
 # Run tracking, independent NOAA association, archive, and analysis by default.
 # Later command-line options override these defaults, including --stage.
 srun --ntasks=1 --cpus-per-task="${SLURM_CPUS_PER_TASK}" \

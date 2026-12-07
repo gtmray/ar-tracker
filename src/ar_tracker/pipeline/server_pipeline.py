@@ -24,6 +24,7 @@ import pandas as pd
 from loguru import logger as LOGGER
 
 from ar_tracker.data.detection import validate_detector_installation
+from ar_tracker.detection import detector_executable
 from ar_tracker.pipeline.server_config import ServerConfig, load_config
 from ar_tracker.tracking.temporal import ARFrame
 from ar_tracker.tracking.temporal_tracking import (
@@ -438,7 +439,7 @@ def run_pipeline(
                 execute(
                     name,
                     {"sequence": resolved["sequence"], "storage": resolved["storage"]},
-                    [detector / "config.yaml", detector / "build/ar_detect"],
+                    [detector / "config.yaml", detector_executable(detector)],
                     lambda _: prepare_sequence(config),
                 )
             elif name == "track":
