@@ -156,10 +156,17 @@ def date_axis(axis: plt.Axes) -> None:
 def snapshot_sources(export: Export, run_root: Path) -> Path:
     """Require completed visible tracking and record its input provenance."""
     tracking = run_root / "visible_tracking"
-    for name in ("inventory.csv", "nodes.csv", "events.csv", "tracking_summary.json"):
+    for name in (
+        "inventory.csv",
+        "nodes.csv",
+        "events.csv",
+        "tracking_summary.json",
+    ):
         path = tracking / name
         if not path.is_file():
-            raise FileNotFoundError(f"Completed visible tracking is required: {path}")
+            raise FileNotFoundError(
+                f"Completed visible tracking is required: {path}"
+            )
         export.watch(path)
     for name in ("resolved_config.json", "run_manifest.json"):
         path = run_root / name
