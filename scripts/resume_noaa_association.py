@@ -50,7 +50,7 @@ def main(root: Path, allow_invalid_reports: bool) -> None:
                 sequence=SequenceConfig(**saved["sequence"]),
                 storage=StorageConfig(
                     output=root,
-                    fdarp_root=Path(storage["fdarp_root"]),
+                    detector_root=Path(storage["detector_root"]),
                     cache_roots=tuple(
                         Path(path) for path in storage.get("cache_roots", [])
                     ),
