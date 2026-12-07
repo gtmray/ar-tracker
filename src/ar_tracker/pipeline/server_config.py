@@ -175,8 +175,11 @@ def load_config(path: Path) -> ServerConfig:
         Validated settings with absolute storage paths and a UTC start time.
     """
     path = path.resolve()
-    with path.open("rb") as stream:
-        values = tomllib.load(stream)
+    try:
+        with path.open("rb") as stream:
+            values = tomllib.load(stream)
+    except tomllib.TOMLDecodeError as error:
+        raise ValueError(f"Invalid TOML configuration {path}: {error}") from error
     unknown = set(values) - {item.name for item in fields(ServerConfig)}
     if unknown:
         raise ValueError(

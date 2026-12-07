@@ -17,6 +17,7 @@ command -v uv >/dev/null || { echo "uv must be available on the compute node." >
 
 export MPLBACKEND=Agg
 export PYTHONUNBUFFERED=1
+export SLURM_EXPORT_ENV=ALL
 export OMP_NUM_THREADS=1
 export OPENBLAS_NUM_THREADS=1
 export MKL_NUM_THREADS=1
@@ -43,18 +44,37 @@ DETECTOR_SOURCE="$PWD/src/ar_tracker/detection"
 DETECTOR_BUILD="$DETECTOR_SOURCE/build"
 DETECTOR_BIN="$DETECTOR_BUILD/ar_detect"
 
+project_detector_is_current() {
+    local changed_source
+    [[ -x "$DETECTOR_BIN" ]] || return 1
+    changed_source="$(find "$DETECTOR_SOURCE" \
+        -path "$DETECTOR_BUILD" -prune -o \
+        -type f \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' \
+        -o -name '*.cmake' -o -name CMakeLists.txt \) \
+        -newer "$DETECTOR_BIN" -print -quit)" || return 1
+    [[ -z "$changed_source" ]]
+}
+
 echo "Synchronizing Python dependencies"
 uv sync --frozen
+
+pipeline_args=(--config configs/tracking_server.toml --stage all "$@")
+echo "Validating pipeline configuration"
+uv run --frozen --no-sync python main.py "${pipeline_args[@]}" --dry-run > /dev/null
 
 if [[ -n "${AR_TRACKING_DETECTOR_BINARY:-}" ]]; then
     DETECTOR_BIN="$(uv run --frozen --no-sync python -c \
         'from ar_tracker.detection import detector_executable; print(detector_executable())')"
     export AR_TRACKING_DETECTOR_BINARY="$DETECTOR_BIN"
     echo "Using selected detector executable: $DETECTOR_BIN"
+elif project_detector_is_current; then
+    echo "Using up-to-date project detector: $DETECTOR_BIN"
 else
+    echo "Project detector is missing or its native sources changed; building from source."
     echo "Configuring AR/PIL detector"
     if ! uv run --frozen --no-sync cmake -S "$DETECTOR_SOURCE" -B "$DETECTOR_BUILD"; then
         echo "ERROR: Detector configuration failed. Compiler diagnostics follow:" >&2
+        echo "If compute nodes lack development headers, build src/ar_tracker/detection on the login node, then resubmit. An up-to-date project binary is reused automatically." >&2
         uv run --frozen --no-sync python - "$DETECTOR_BUILD" <<'DIAGNOSTICS' || true
 from pathlib import Path
 import sys
@@ -114,4 +134,4 @@ fi
 # Later command-line options override these defaults, including --stage.
 srun --ntasks=1 --cpus-per-task="${SLURM_CPUS_PER_TASK}" \
     uv run --frozen --no-sync python -u main.py \
-    --config configs/tracking_server.toml --stage all "$@"
+    "${pipeline_args[@]}"
