@@ -11,6 +11,7 @@ from typing import Any
 
 import pandas as pd
 
+from ar_tracker.detection import DETECTOR_ROOT
 from ar_tracker.tracking.temporal import TemporalSettings
 
 
@@ -40,10 +41,10 @@ class SequenceConfig:
 
 @dataclass(frozen=True)
 class StorageConfig:
-    """Durable output, FDARP installation, and optional cache donors."""
+    """Durable output, AR/PIL detector installation, and optional cache donors."""
 
     output: Path = Path("artifacts/server_hourly")
-    fdarp_root: Path = Path("FDARP")
+    detector_root: Path = DETECTOR_ROOT
     cache_roots: tuple[Path, ...] = ()
 
 
@@ -128,7 +129,7 @@ class ServerConfig:
         result = asdict(self)
         result["storage"] = {
             "output": str(self.storage.output),
-            "fdarp_root": str(self.storage.fdarp_root),
+            "detector_root": str(self.storage.detector_root),
             "cache_roots": [str(path) for path in self.storage.cache_roots],
         }
         return result
@@ -174,8 +175,11 @@ def load_config(path: Path) -> ServerConfig:
         Validated settings with absolute storage paths and a UTC start time.
     """
     path = path.resolve()
-    with path.open("rb") as stream:
-        values = tomllib.load(stream)
+    try:
+        with path.open("rb") as stream:
+            values = tomllib.load(stream)
+    except tomllib.TOMLDecodeError as error:
+        raise ValueError(f"Invalid TOML configuration {path}: {error}") from error
     unknown = set(values) - {item.name for item in fields(ServerConfig)}
     if unknown:
         raise ValueError(
@@ -202,7 +206,7 @@ def load_config(path: Path) -> ServerConfig:
         sequence=_section(SequenceConfig, values.get("sequence", {})),
         storage=StorageConfig(
             output=resolve(storage.get("output", "../artifacts/server_hourly")),
-            fdarp_root=resolve(storage.get("fdarp_root", "../FDARP")),
+            detector_root=resolve(storage.get("detector_root", str(DETECTOR_ROOT))),
             cache_roots=tuple(resolve(value) for value in roots),
         ),
         execution=_section(ExecutionConfig, values.get("execution", {})),

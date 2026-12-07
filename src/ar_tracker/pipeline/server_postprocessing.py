@@ -13,7 +13,9 @@ from ar_tracker.catalogs.noaa_review import review_noaa
 from ar_tracker.pipeline.server_config import ServerConfig
 
 
-def associate_sequence(config: ServerConfig) -> list[Path]:
+def associate_sequence(
+    config: ServerConfig, *, allow_invalid_reports: bool = False
+) -> list[Path]:
     """Save independent NOAA evidence and a labeled visible-disk overview."""
     import matplotlib
 
@@ -33,6 +35,7 @@ def associate_sequence(config: ServerConfig) -> list[Path]:
         root / "reference_cache" / "srs",
         offline=config.execution.offline,
         number_offset=config.association.number_offset,
+        allow_invalid_reports=allow_invalid_reports,
     )
     manifest = json.loads((output / "noaa_review.json").read_text())
     nodes = read_table(tracking / "nodes.csv").merge(
@@ -100,7 +103,9 @@ def analyze_sequence(config: ServerConfig, key: str) -> list[Path]:
     from ar_tracker.visualization.research_export import export_results
 
     root = config.storage.output
-    destination = root.with_name(f"{root.name}_analysis") / f"run-{key[:16]}-{time.time_ns()}"
+    destination = (
+        root.with_name(f"{root.name}_analysis") / f"run-{key[:16]}-{time.time_ns()}"
+    )
     export_results(
         root,
         destination,

@@ -24,10 +24,25 @@ from ar_tracker.tracking.temporal_tracking import load_frame
 
 
 def load_srs(
-    day: pd.Timestamp, cache: Path, *, offline: bool, number_offset: int
+    day: pd.Timestamp,
+    cache: Path,
+    *,
+    offline: bool,
+    number_offset: int,
+    allow_invalid: bool = False,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """Read or fetch one exact-date NOAA report, failing on absent/invalid data."""
+    """Read one exact-date report; optionally record malformed data as unavailable.
+
+    Notes
+    -----
+    Invalid reports fail by default. With ``allow_invalid``, their original
+    bytes and error are retained, and the returned record marks reference
+    availability explicitly. A malformed report is never a valid empty catalog.
+    Download errors and absent offline reports still fail.
+    """
     cache.mkdir(parents=True, exist_ok=True)
+    if type(number_offset) is not int or number_offset < 0 or number_offset % 10000:
+        raise ValueError("number_offset must be a nonnegative multiple of 10000.")
     path = cache / f"{day:%Y%m%d}SRS.txt"
     url = srs_url(day)
     if not path.is_file():
@@ -35,23 +50,41 @@ def load_srs(
             raise FileNotFoundError(f"Missing NOAA report: {path}; source: {url}")
         with urlopen(url, timeout=30) as response:
             content = response.read().decode("utf-8")
-        parse_srs(content, number_offset=number_offset, source_url=url)
+        # Keep the original response as evidence, including malformed reports.
         path.write_text(content)
     text = path.read_text()
-    catalog = parse_srs(text, number_offset=number_offset, source_url=url)
-    if pd.Timestamp(catalog.attrs["valid_at"]) != day:
-        raise ValueError(f"NOAA report date does not match its cache filename: {path}")
     record = {
-        "path": str(path.resolve()), "url": url,
+        "path": str(path.resolve()),
+        "url": url,
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-        **catalog.attrs,
     }
+    try:
+        catalog = parse_srs(text, number_offset=number_offset, source_url=url)
+        if pd.Timestamp(catalog.attrs["valid_at"]) != day:
+            raise ValueError("NOAA report date does not match its cache filename.")
+    except ValueError as error:
+        if not allow_invalid:
+            raise ValueError(f"Invalid NOAA report {path} ({url}): {error}") from error
+        record.update(
+            availability="unavailable",
+            requested_valid_at=day.isoformat(),
+            error=str(error),
+        )
+        return pd.DataFrame(), record
+    record.update(availability="available", **catalog.attrs)
     return catalog, record
 
 
 def _read_table(path: Path) -> pd.DataFrame:
     table = pd.read_csv(path)
-    for column in ("parents", "children", "parent_ids", "ar_ids", "parent_ar_ids", "child_ar_ids"):
+    for column in (
+        "parents",
+        "children",
+        "parent_ids",
+        "ar_ids",
+        "parent_ar_ids",
+        "child_ar_ids",
+    ):
         if column in table:
             table[column] = table[column].map(json.loads)
     return table
@@ -73,6 +106,7 @@ def review_noaa(
     *,
     offline: bool = False,
     number_offset: int = 10000,
+    allow_invalid_reports: bool = False,
 ) -> dict[str, pd.DataFrame]:
     """Associate every observed component with NOAA and decide catalog branches.
 
@@ -90,6 +124,9 @@ def review_noaa(
         Require cached reports and prohibit report downloads.
     number_offset : int, optional
         Prefix for four-digit SRS numbers, 10000 for the 2014 experiment.
+    allow_invalid_reports : bool, optional
+        Preserve malformed reports and mark affected detections as
+        ``reference_unavailable``, rather than as unmatched to a valid catalog.
 
     Returns
     -------
@@ -121,44 +158,98 @@ def review_noaa(
         day = pd.Timestamp(frame.observed_utc).tz_convert("UTC").normalize()
         if day not in catalogs:
             catalogs[day], reports[day] = load_srs(
-                day, cache, offline=offline, number_offset=number_offset
+                day,
+                cache,
+                offline=offline,
+                number_offset=number_offset,
+                allow_invalid=allow_invalid_reports,
             )
+        if reports[day]["availability"] == "unavailable":
+            matched.extend(
+                {
+                    "node_id": detection.node_id,
+                    "noaa_ids": [],
+                    "noaa_match_status": "reference_unavailable",
+                }
+                for detection in frame.detections
+            )
+            continue
         frame_matches, candidates = match_frame(frame, catalogs[day], settings)
         matched.extend(frame_matches)
         evidence.extend(candidates)
-    matches = pd.DataFrame(matched, columns=["node_id", "noaa_ids", "noaa_match_status"])
-    nodes = original_nodes.drop(columns=[
-        "ar_id", "ar_ids", "parent_ar_ids", "incoming_interpretation", "outgoing_interpretation",
-    ], errors="ignore").merge(matches, on="node_id", validate="one_to_one", how="left")
+    matches = pd.DataFrame(
+        matched, columns=["node_id", "noaa_ids", "noaa_match_status"]
+    )
+    nodes = original_nodes.drop(
+        columns=[
+            "ar_id",
+            "ar_ids",
+            "parent_ar_ids",
+            "incoming_interpretation",
+            "outgoing_interpretation",
+        ],
+        errors="ignore",
+    ).merge(matches, on="node_id", validate="one_to_one", how="left")
     if nodes.noaa_match_status.isna().any():
         raise ValueError("A tracked detection lacks a NOAA matching assessment.")
-    nodes["noaa_id"] = pd.array([
-        ids[0] if len(ids) == 1 else None for ids in nodes.noaa_ids
-    ], dtype="Int64")
-    events = assess_events(nodes, original_events.drop(columns=[
-        "parent_ar_ids", "child_ar_ids", "support_observations", "separation_px",
-        "residual_divergence_px", "persistent_branch",
-    ], errors="ignore"))
+    nodes["noaa_id"] = pd.array(
+        [ids[0] if len(ids) == 1 else None for ids in nodes.noaa_ids], dtype="Int64"
+    )
+    events = assess_events(
+        nodes,
+        original_events.drop(
+            columns=[
+                "parent_ar_ids",
+                "child_ar_ids",
+                "support_observations",
+                "separation_px",
+                "residual_divergence_px",
+                "persistent_branch",
+            ],
+            errors="ignore",
+        ),
+    )
     node_frames = nodes.set_index("node_id").frame
     schedule = inventory.set_index("frame").timestamp
     events["timestamp"] = [
         schedule.loc[int(node_frames.loc[(event.children or event.parents)[0]])]
         for event in events.itertuples()
     ]
-    candidates = pd.DataFrame(evidence, columns=[
-        "node_id", "noaa_id", "component_coverage", "passes_coverage_gate", "contains_catalog_center",
-        "catalog_x_px", "catalog_y_px", "report_url", "issued_at", "valid_at", "report_age_hours",
-    ])
+    candidates = pd.DataFrame(
+        evidence,
+        columns=[
+            "node_id",
+            "noaa_id",
+            "component_coverage",
+            "passes_coverage_gate",
+            "contains_catalog_center",
+            "catalog_x_px",
+            "catalog_y_px",
+            "report_url",
+            "issued_at",
+            "valid_at",
+            "report_age_hours",
+        ],
+    )
     tables = {"nodes": nodes, "events": events, "candidates": candidates}
     output.mkdir(parents=True, exist_ok=True)
     for name, table in tables.items():
         _write_table(table, output / f"noaa_{name}.csv")
     manifest = {
-        "tracking": str(tracking), "settings": asdict(settings),
-        "number_offset": number_offset, "requested_frames": len(inventory),
+        "tracking": str(tracking),
+        "settings": asdict(settings),
+        "number_offset": number_offset,
+        "requested_frames": len(inventory),
         "match_status_counts": nodes.noaa_match_status.value_counts().to_dict(),
         "decision_counts": events.decision.value_counts().to_dict(),
         "reports": list(reports.values()),
+        "allow_invalid_reports": allow_invalid_reports,
+        "unavailable_reports": sum(
+            report["availability"] == "unavailable" for report in reports.values()
+        ),
+        "reference_unavailable_detections": int(
+            nodes.noaa_match_status.eq("reference_unavailable").sum()
+        ),
         "input_sha256": {
             name: hashlib.sha256((tracking / name).read_bytes()).hexdigest()
             for name in ("inventory.csv", "nodes.csv", "events.csv")
@@ -191,40 +282,83 @@ def plot_event(
         stamp = pd.Timestamp(inventory.loc[index, "timestamp"]).strftime("%Y%m%d_%H%M")
         frame = load_frame(tracking / "frames" / f"{stamp}.json.gz", index)
         frames[index] = (frame, stamp)
-        bounds.extend(d.polygon.bounds for d in frame.detections if d.node_id in members)
+        bounds.extend(
+            d.polygon.bounds for d in frame.detections if d.node_id in members
+        )
     bounds_array = np.asarray(bounds)
     xmin, ymin = bounds_array[:, :2].min(axis=0)
     xmax, ymax = bounds_array[:, 2:].max(axis=0)
     padding = max(30, 0.25 * max(xmax - xmin, ymax - ymin))
-    figure, axes = plt.subplots(1, len(indices), figsize=(5 * len(indices), 5), squeeze=False)
+    figure, axes = plt.subplots(
+        1, len(indices), figsize=(5 * len(indices), 5), squeeze=False
+    )
     for axis, index in zip(axes.flat, indices, strict=True):
         timestamp = pd.Timestamp(inventory.loc[index, "timestamp"])
         axis.set_title(timestamp.strftime("%b %d %H:%M UTC"))
         axis.set_xticks([])
         axis.set_yticks([])
         if index not in frames:
-            axis.text(0.5, 0.5, inventory.loc[index, "status"], transform=axis.transAxes, ha="center")
+            axis.text(
+                0.5,
+                0.5,
+                inventory.loc[index, "status"],
+                transform=axis.transAxes,
+                ha="center",
+            )
             continue
         frame, stamp = frames[index]
         with np.load(tracking / "los" / f"{stamp}.npz", allow_pickle=False) as data:
             field = data["magnetogram"]
         height, width = field.shape
-        axis.imshow(field[::4, ::4], origin="lower", cmap="gray", vmin=-200, vmax=200,
-                    extent=(-0.5, width - 0.5, -0.5, height - 0.5))
+        axis.imshow(
+            field[::4, ::4],
+            origin="lower",
+            cmap="gray",
+            vmin=-200,
+            vmax=200,
+            extent=(-0.5, width - 0.5, -0.5, height - 0.5),
+        )
         for detection in frame.detections:
             node = lookup.loc[detection.node_id]
-            parts = list(detection.polygon.geoms) if hasattr(detection.polygon, "geoms") else [detection.polygon]
-            rings = [np.asarray(ring.coords) for part in parts for ring in [part.exterior, *part.interiors]]
+            parts = (
+                list(detection.polygon.geoms)
+                if hasattr(detection.polygon, "geoms")
+                else [detection.polygon]
+            )
+            rings = [
+                np.asarray(ring.coords)
+                for part in parts
+                for ring in [part.exterior, *part.interiors]
+            ]
             color = "#43dd81" if node.noaa_match_status == "matched" else "#ffba49"
             axis.add_collection(LineCollection(rings, colors=[color], linewidths=1))
-            label = "NOAA " + ",".join(map(str, node.noaa_ids)) if node.noaa_ids else node.noaa_match_status
-            axis.text(detection.polygon.centroid.x, detection.polygon.centroid.y,
-                      f"{label} / C{detection.component_id}", color="white", fontsize=6,
-                      ha="center", clip_on=True, bbox={"facecolor": "black", "alpha": 0.6, "pad": 0.5})
+            label = (
+                "NOAA " + ",".join(map(str, node.noaa_ids))
+                if node.noaa_ids
+                else node.noaa_match_status
+            )
+            axis.text(
+                detection.polygon.centroid.x,
+                detection.polygon.centroid.y,
+                f"{label} / C{detection.component_id}",
+                color="white",
+                fontsize=6,
+                ha="center",
+                clip_on=True,
+                bbox={"facecolor": "black", "alpha": 0.6, "pad": 0.5},
+            )
         frame_ids = {d.node_id for d in frame.detections}
-        reference = candidates[candidates.node_id.isin(frame_ids)].drop_duplicates("noaa_id")
+        reference = candidates[candidates.node_id.isin(frame_ids)].drop_duplicates(
+            "noaa_id"
+        )
         for region in reference.itertuples():
-            axis.plot(region.catalog_x_px, region.catalog_y_px, marker="+", color="cyan", markersize=10)
+            axis.plot(
+                region.catalog_x_px,
+                region.catalog_y_px,
+                marker="+",
+                color="cyan",
+                markersize=10,
+            )
         axis.set_xlim(xmin - padding, xmax + padding)
         axis.set_ylim(ymin - padding, ymax + padding)
     figure.suptitle(
@@ -240,10 +374,16 @@ def plot_event(
 @click.option("--output", required=True, type=click.Path(path_type=Path))
 @click.option("--cache", required=True, type=click.Path(path_type=Path))
 @click.option("--offline", is_flag=True)
-@click.option("--number-offset", default=10000, type=click.IntRange(min=0), show_default=True)
-def main(tracking: Path, output: Path, cache: Path, offline: bool, number_offset: int) -> None:
+@click.option(
+    "--number-offset", default=10000, type=click.IntRange(min=0), show_default=True
+)
+def main(
+    tracking: Path, output: Path, cache: Path, offline: bool, number_offset: int
+) -> None:
     """Review cached component connections using NOAA identities exclusively."""
-    tables = review_noaa(tracking, output, cache, offline=offline, number_offset=number_offset)
+    tables = review_noaa(
+        tracking, output, cache, offline=offline, number_offset=number_offset
+    )
     click.echo(tables["events"].decision.value_counts().to_string())
 
 

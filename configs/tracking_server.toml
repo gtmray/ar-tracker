@@ -7,7 +7,7 @@ cadence_minutes = 60
 [storage]
 # Set an absolute path on your server's durable storage, or use ${AR_TRACKING_OUTPUT}.
 output = "/scratch/users/rgautam4/server_hourly_5000"
-fdarp_root = "../FDARP"
+detector_root = "../src/ar_tracker/detection"
 # Optional existing tracking directories containing los/ and frames/.
 # LOS files are symlinked; retain these cache directories for the run's lifetime.
 cache_roots = []

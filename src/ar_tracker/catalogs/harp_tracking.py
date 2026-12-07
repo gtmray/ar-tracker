@@ -18,7 +18,6 @@ from rasterio.features import rasterize, shapes
 from rasterio.transform import Affine
 from shapely.geometry import mapping, shape
 
-from ar_tracker.geometry.disk_grid import DiskGrid
 from ar_tracker.catalogs.harp_validation import fetch_reference, registered_labels
 from ar_tracker.catalogs.noaa import NOAAMatchSettings, project_regions
 from ar_tracker.catalogs.noaa_review import load_srs
@@ -28,6 +27,7 @@ from ar_tracker.catalogs.noaa_transitions import (
     include_harp_absences,
 )
 from ar_tracker.data.tracking_io import read_frame, read_metadata
+from ar_tracker.geometry.disk_grid import DiskGrid
 
 
 @dataclass(frozen=True)
@@ -217,7 +217,7 @@ def run_harp_tracking(
     ----------
     source : pathlib.Path
         Cached observation inventory, LOS data, and measured frame geometry.
-        FDARP component IDs, associations, and event tables are not read.
+        detected component IDs, associations, and event tables are not read.
     output : pathlib.Path
         Separate output for HARP observations, transitions, and diagnostics.
     reference_cache : pathlib.Path

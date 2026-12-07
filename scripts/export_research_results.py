@@ -156,10 +156,17 @@ def date_axis(axis: plt.Axes) -> None:
 def snapshot_sources(export: Export, run_root: Path) -> Path:
     """Require completed visible tracking and record its input provenance."""
     tracking = run_root / "visible_tracking"
-    for name in ("inventory.csv", "nodes.csv", "events.csv", "tracking_summary.json"):
+    for name in (
+        "inventory.csv",
+        "nodes.csv",
+        "events.csv",
+        "tracking_summary.json",
+    ):
         path = tracking / name
         if not path.is_file():
-            raise FileNotFoundError(f"Completed visible tracking is required: {path}")
+            raise FileNotFoundError(
+                f"Completed visible tracking is required: {path}"
+            )
         export.watch(path)
     for name in ("resolved_config.json", "run_manifest.json"):
         path = run_root / name
@@ -810,7 +817,7 @@ def export_results(
             validation_figure(export, validation_dir, tracking)
             settings = summary["settings"]
             paragraphs = [
-                "Detection: signed magnetic thresholds, component filtering, dilation and bipolar overlap in FDARP. Visible prediction: Howard differential rotation and calibrated orthographic projection.",
+                "Detection: signed magnetic thresholds, component filtering, dilation and bipolar overlap in the AR/PIL detector. Visible prediction: Howard differential rotation and calibrated orthographic projection.",
                 f"Visible association: score = 0.55 IoU + 0.25 centroid proximity + 0.20 aligned-shape IoU; binary MILP with exactly one incoming and outgoing event per detection. Minimum score {settings['min_score']}; baseline search {settings['search_px']} px; maximum skipped frames {settings['max_missing_frames']}; maximum association interval {settings['max_association_hours']} h.",
                 "Interpretation limits: component identity is not a NOAA number; projected area is not physical surface area; similarity scores are not calibrated probabilities. Missing frames, schedule boundaries, unresolved blends and insufficient reference coverage remain explicit.",
                 *export.notices,

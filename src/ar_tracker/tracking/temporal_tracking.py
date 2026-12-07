@@ -27,10 +27,11 @@ from rasterio.transform import Affine
 from scipy import ndimage
 from shapely.geometry import mapping, shape
 
-from ar_tracker.data.fdarp import (
-    generate_fdarp_mask,
-    validate_fdarp_installation,
+from ar_tracker.data.detection import (
+    generate_detection_mask,
+    validate_detector_installation,
 )
+from ar_tracker.detection import DETECTOR_ROOT, detector_executable
 from ar_tracker.geometry.disk_grid import DiskGrid
 from ar_tracker.geometry.mask_vectors import load_frame_vectors, save_frame_vectors
 from ar_tracker.surya.transfer import RangeReader
@@ -146,7 +147,7 @@ def _write_feature_cache(path: Path, record: dict) -> None:
 def prepare_frame(
     cache: Path,
     output: Path,
-    fdarp_root: Path,
+    detector_root: Path,
     index: int,
     timestamp: str,
 ) -> ARFrame:
@@ -157,7 +158,7 @@ def prepare_frame(
         metadata = json.loads(str(bundle["metadata"]))
         provenance = json.loads(str(bundle["provenance"]))
         magnetogram = bundle["magnetogram"]
-    detector_config = validate_fdarp_installation(fdarp_root)
+    detector_config = validate_detector_installation(detector_root)
     signature = hashlib.sha256(
         json.dumps(
             dict(
@@ -166,7 +167,7 @@ def prepare_frame(
                 los_sha256=hashlib.sha256(magnetogram.tobytes()).hexdigest(),
                 source=provenance,
                 binary_sha256=hashlib.sha256(
-                    (fdarp_root / "detection/build/fdarp_detect").read_bytes()
+                    detector_executable(detector_root).read_bytes()
                 ).hexdigest(),
             ),
             sort_keys=True,
@@ -193,11 +194,13 @@ def prepare_frame(
             header[key.upper()] = value
     observed = observation_utc(metadata["t_obs"])
     header["DATE-OBS"] = observed.removesuffix("Z")
-    with TemporaryDirectory(prefix="fdarp-temporal-") as directory:
+    with TemporaryDirectory(prefix="detector-temporal-") as directory:
         work = Path(directory)
         source = work / "magnetogram.fits"
         fits.PrimaryHDU(data=magnetogram, header=header).writeto(source)
-        mask_path = generate_fdarp_mask(source, work / "mask.h5", fdarp_root=fdarp_root)
+        mask_path = generate_detection_mask(
+            source, work / "mask.h5", detector_root=detector_root
+        )
         with h5py.File(mask_path) as mask_file:
             labels, count = ndimage.label(
                 mask_file["union_with_intersect"][:] > 0,
@@ -327,7 +330,7 @@ def retrack_cached(
     *,
     count: int | None = None,
 ) -> dict:
-    """Solve cached detections into a separate output without rerunning FDARP.
+    """Solve cached detections into a separate output without rerunning the detector.
 
     Input image and polygon caches are linked rather than copied. Keeping the
     source output intact allows direct comparisons with earlier associations.
@@ -355,7 +358,9 @@ def retrack_cached(
     inventory = pd.read_csv(source / "inventory.csv")
     if count is not None:
         if type(count) is not int or not 2 <= count <= len(inventory):
-            raise ValueError(f"count must be an integer between 2 and {len(inventory)}.")
+            raise ValueError(
+                f"count must be an integer between 2 and {len(inventory)}."
+            )
         inventory = inventory.iloc[:count].copy()
     frames = []
     for row in inventory.itertuples():
@@ -392,9 +397,15 @@ def retrack_cached(
 @click.option(
     "--output",
     type=click.Path(path_type=Path),
-    default="notebooks/artifacts/fdarp_temporal_40",
+    default="notebooks/artifacts/detector_temporal_40",
 )
-@click.option("--fdarp-root", type=click.Path(path_type=Path), default="FDARP")
+@click.option(
+    "--detector-root",
+    type=click.Path(path_type=Path),
+    default=DETECTOR_ROOT,
+    show_default=True,
+    help="Detector directory containing config.yaml and build/ar_detect.",
+)
 @click.option(
     "--local-first",
     type=click.Path(path_type=Path),
@@ -462,7 +473,7 @@ def main(
     count: int,
     cadence_minutes: int,
     output: Path,
-    fdarp_root: Path,
+    detector_root: Path,
     local_first: Path,
     download_only: bool,
     workers: int,
@@ -497,7 +508,7 @@ def main(
         )
     config_path.write_text(json.dumps(config, indent=2))
     if not download_only:
-        validate_fdarp_installation(fdarp_root)
+        validate_detector_installation(detector_root)
     schedule = pd.date_range(start_time, periods=count, freq=f"{cadence_minutes}min")
     requests = []
     for at in schedule:
@@ -525,7 +536,7 @@ def main(
             frame = (
                 None
                 if download_only
-                else prepare_frame(cache, output, fdarp_root, index, timestamp)
+                else prepare_frame(cache, output, detector_root, index, timestamp)
             )
             if frame is not None:
                 frames.append(frame)

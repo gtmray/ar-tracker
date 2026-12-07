@@ -158,7 +158,7 @@ def registration(
     Both planes must have zero-centered HPLN/HPLT TAN projections. Surya's
     RSUN_FIX rescales the disk after registration without changing CDELT.
     The effective processed angular pixel scale is therefore multiplied by
-    RSUN_OBS / RSUN_FIX. No empirical fitting to FDARP or HARP identities is
+    RSUN_OBS / RSUN_FIX. No empirical fitting to detector or HARP identities is
     performed. When supplied, the cached disk measurement overrides the
     processed header's center and radius, which can be stale after resizing.
     This is image registration, not differential solar rotation.
@@ -512,7 +512,7 @@ def plot_members(
     node_ids: list[str],
     title: str,
 ) -> Figure:
-    """Overlay all selected FDARP members and independently registered HARPs."""
+    """Overlay all selected detected components and independently registered HARPs."""
     import matplotlib.pyplot as plt
     from matplotlib.lines import Line2D
 
@@ -617,7 +617,7 @@ def plot_members(
     figure.suptitle(title)
     figure.legend(
         handles=[
-            Line2D([], [], color="orange", label="FDARP component / track segment"),
+            Line2D([], [], color="orange", label="detected component / track segment"),
             Line2D([], [], color="cyan", label="Registered definitive HARP membership"),
         ],
         loc="lower center",

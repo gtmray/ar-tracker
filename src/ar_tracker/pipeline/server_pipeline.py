@@ -23,7 +23,8 @@ import click
 import pandas as pd
 from loguru import logger as LOGGER
 
-from ar_tracker.data.fdarp import validate_fdarp_installation
+from ar_tracker.data.detection import validate_detector_installation
+from ar_tracker.detection import detector_executable
 from ar_tracker.pipeline.server_config import ServerConfig, load_config
 from ar_tracker.tracking.temporal import ARFrame
 from ar_tracker.tracking.temporal_tracking import (
@@ -145,7 +146,7 @@ def _prepare_one(
             )
         fetch_los(stamp, cache, None)
         frame = prepare_frame(
-            cache, tracking, config.storage.fdarp_root, index, timestamp
+            cache, tracking, config.storage.detector_root, index, timestamp
         )
         return {
             "frame": index,
@@ -178,7 +179,7 @@ def _write_inventory(path: Path, rows: dict[int, dict[str, Any]]) -> None:
 
 def prepare_sequence(config: ServerConfig) -> list[Path]:
     """Prepare native images and vector masks with a bounded process queue."""
-    validate_fdarp_installation(config.storage.fdarp_root)
+    validate_detector_installation(config.storage.detector_root)
     tracking = config.storage.output / "visible_tracking"
     tracking.mkdir(parents=True, exist_ok=True)
     sequence = asdict(config.sequence)
@@ -434,11 +435,11 @@ def run_pipeline(
     try:
         for name in selected:
             if name == "prepare":
-                detector = config.storage.fdarp_root / "detection"
+                detector = config.storage.detector_root
                 execute(
                     name,
                     {"sequence": resolved["sequence"], "storage": resolved["storage"]},
-                    [detector / "config.yaml", detector / "build/fdarp_detect"],
+                    [detector / "config.yaml", detector_executable(detector)],
                     lambda _: prepare_sequence(config),
                 )
             elif name == "track":
