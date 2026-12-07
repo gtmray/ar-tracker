@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
@@ -24,47 +22,16 @@ from ar_tracker.geometry.solar_rotation import howard_rate
 from ar_tracker.tracking.temporal import ARDetection, ARFrame
 
 METHODS = (
-    "fdarp_distance",
+    "baseline_distance",
     "distance_current_geometry",
     "distance_current_rotation",
     "current_envelope",
 )
 
 
-def load_fdarp_geometry(root: Path) -> ModuleType:
-    """Load FDARP's original geometry helpers without requiring Python OpenCV.
-
-    Notes
-    -----
-    FDARP's association module requires cv2, which this project does not declare
-    as a Python dependency. The comparison adapter uses its original geometry,
-    rotation, and great-circle functions with exact component pixels instead.
-    Its temporary legacy ``paths`` import is restored after loading.
-    """
-    directory = root / "pipeline"
-
-    def load(name: str, path: Path) -> ModuleType:
-        spec = importlib.util.spec_from_file_location(name, path)
-        if spec is None or spec.loader is None:
-            raise ImportError(f"Cannot load FDARP helper: {path}")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
-
-    previous = sys.modules.get("paths")
-    try:
-        sys.modules["paths"] = load("_comparison_fdarp_paths", directory / "paths.py")
-        return load("_comparison_fdarp_geometry", directory / "solar_utils.py")
-    finally:
-        if previous is None:
-            sys.modules.pop("paths", None)
-        else:
-            sys.modules["paths"] = previous
-
-
 @dataclass(frozen=True)
 class LegacyGeometry:
-    """FDARP disk measurement and observer tilt at the common observation time."""
+    """Baseline disk measurement and observer tilt at the common observation time."""
 
     cx: float
     cy: float
@@ -76,7 +43,7 @@ class LegacyGeometry:
 def measure_legacy_geometry(
     field: np.ndarray, observed_at: str, helpers: ModuleType
 ) -> LegacyGeometry:
-    """Measure the original FDARP disk and evaluate B0 at the exact UTC time."""
+    """Measure the baseline disk and evaluate B0 at the exact UTC time."""
     cx, cy, radius, flagged = helpers.measure_disk(field, threshold=1.0)
     return LegacyGeometry(
         cx, cy, radius, float(sun.B0(observed_at).to_value(u.deg)), flagged
@@ -118,9 +85,9 @@ def compare_associations(
     catalog : pandas.DataFrame
         Canonical SRS parse shared by all variants; parser differences are excluded.
     legacy : LegacyGeometry
-        Original FDARP disk measurement and ephemeris B0.
+        Baseline disk measurement and ephemeris B0.
     helpers : types.ModuleType
-        FDARP solar_utils loaded with :func:`load_fdarp_geometry`.
+        Original geometry functions from ar_tracker.geometry.baseline_geometry.
     threshold_deg : float, optional
         Distance from a NOAA center to the nearest exact component pixel.
     settings : NOAAMatchSettings, optional
@@ -135,7 +102,7 @@ def compare_associations(
     -----
     The intermediate variants replace geometry, then rotation. The last contrast
     changes the entire envelope policy, including its visibility and abstention
-    rules. Multiple distance links retain every identity, as FDARP does; they
+    rules. Multiple distance links retain every identity, as the baseline does; they
     are not forced into a one-to-one assignment.
     """
     if frame.geometry is None or frame.status != "ok":
@@ -174,7 +141,7 @@ def compare_associations(
                 longitude = (
                     differential if method == "distance_current_rotation" else rigid
                 )
-                if method == "fdarp_distance":
+                if method == "baseline_distance":
                     _, _, center_visible = helpers.latlon_to_pixel(
                         latitude,
                         longitude,
@@ -335,7 +302,7 @@ def geometry_benchmark(
     rho = np.hypot(xx - geometry.cx, yy - geometry.cy) / geometry.radius_px
     records = []
     for method, lat, lon in (
-        ("fdarp_orthographic", legacy_lat, legacy_lon),
+        ("baseline_orthographic", legacy_lat, legacy_lon),
         ("current_orthographic", orthographic.lat.deg, orthographic.lon.deg),
         ("current_finite_distance", finite_lat, finite_lon),
     ):
@@ -477,7 +444,7 @@ def accuracy_tables(
     -------
     metrics, paired : tuple of pandas.DataFrame
         Weighted exact-set accuracy and link precision/recall, plus paired
-        accuracy differences (current minus FDARP). Confidence intervals resample
+        accuracy differences (current minus baseline). Confidence intervals resample
         whole frames, not individual correlated components. The exact binomial
         discordance test is descriptive because components may remain dependent.
     """
@@ -568,14 +535,14 @@ def accuracy_tables(
     paired = pd.DataFrame(
         [
             {
-                "comparison": "current_envelope minus fdarp_distance",
+                "comparison": "current_envelope minus baseline_distance",
                 "reviewed": len(delta),
                 "reviewed_frames": len(frame_totals),
                 "accuracy_difference": np.average(delta, weights=weights),
                 "frame_bootstrap_ci_low": low,
                 "frame_bootstrap_ci_high": high,
                 "current_only_correct": wins,
-                "fdarp_only_correct": losses,
+                "baseline_only_correct": losses,
                 "descriptive_discordance_p": binomtest(wins, wins + losses).pvalue
                 if wins + losses
                 else 1.0,

@@ -26,28 +26,28 @@ export MPLCONFIGDIR="${SLURM_TMPDIR:-${TMPDIR:-/tmp}}/ar-tracking-mpl-${SLURM_JO
 export SUNPY_CONFIGDIR="${SLURM_TMPDIR:-${TMPDIR:-/tmp}}/ar-tracking-sunpy-${SLURM_JOB_ID}"
 mkdir -p "$MPLCONFIGDIR" "$SUNPY_CONFIGDIR"
 
-# FDARP runtime dependencies
-FDARP_BIN="$PWD/FDARP/detection/build/fdarp_detect"
+# AR/PIL detector runtime dependencies
+DETECTOR_BIN="$PWD/src/ar_tracker/detection/build/ar_detect"
 
-if [[ -n "${AR_TRACKING_FDARP_MODULES:-}" ]]; then
-    read -r -a fdarp_modules <<< "$AR_TRACKING_FDARP_MODULES"
-    module load "${fdarp_modules[@]}"
+if [[ -n "${AR_TRACKING_DETECTOR_MODULES:-}" ]]; then
+    read -r -a detector_modules <<< "$AR_TRACKING_DETECTOR_MODULES"
+    module load "${detector_modules[@]}"
 fi
 
 export LD_LIBRARY_PATH="$HOME/.local/opencv/lib:$HOME/.local/cfitsio/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-if [[ -n "${AR_TRACKING_FDARP_LIBRARY_PATH:-}" ]]; then
-    export LD_LIBRARY_PATH="$AR_TRACKING_FDARP_LIBRARY_PATH:$LD_LIBRARY_PATH"
+if [[ -n "${AR_TRACKING_DETECTOR_LIBRARY_PATH:-}" ]]; then
+    export LD_LIBRARY_PATH="$AR_TRACKING_DETECTOR_LIBRARY_PATH:$LD_LIBRARY_PATH"
 fi
 
-export LD_LIBRARY_PATH="$HOME/.local/fdarp-libs:$HOME/.local/opencv/lib:$HOME/.local/cfitsio/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$HOME/.local/detector-libs:$HOME/.local/opencv/lib:$HOME/.local/cfitsio/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 echo "Running on $(hostname)"
-echo "FDARP runtime libraries:"
-ldd "$FDARP_BIN"
+echo "AR/PIL detector runtime libraries:"
+ldd "$DETECTOR_BIN"
 
-if ldd "$FDARP_BIN" | grep -q "not found"; then
-    echo "ERROR: FDARP has missing shared libraries."
+if ldd "$DETECTOR_BIN" | grep -q "not found"; then
+    echo "ERROR: AR/PIL detector has missing shared libraries."
     exit 1
 fi
 
@@ -56,4 +56,4 @@ fi
 # Later command-line options override these defaults, including --stage.
 srun --ntasks=1 --cpus-per-task="${SLURM_CPUS_PER_TASK}" \
     uv run --frozen --no-sync python -u main.py \
-    --config configs/tracking_server.toml --stage all --workers 16 --prefetch 16 "$@"
+    --config configs/tracking_server.toml --stage all "$@"

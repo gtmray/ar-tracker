@@ -306,7 +306,7 @@ class MethodWalkthrough:
         return self.save(
             figure,
             "01_detection",
-            "Full-disk HMI LOS magnetogram and cached FDARP detection boundaries. Display downsampling does not change native detection geometry.",
+            "Full-disk HMI LOS magnetogram and cached detection boundaries. Display downsampling does not change native detection geometry.",
             f"OBSERVED · {self.config.tracking.name} · frame {frame.index}; display sampled every 4 pixels",
         )
 
