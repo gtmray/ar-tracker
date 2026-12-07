@@ -137,7 +137,7 @@ def render_figures(output: Path, animate: bool = True) -> list[Path]:
     ):
         draw_frame(ax, output, int(index), lookup)
     fig.suptitle(
-        f"FDARP active-region tracking · {config['count']} scheduled observations\n"
+        f"Solar active-region tracking · {config['count']} scheduled observations\n"
         f"{summary['successful_frames']} accepted frames · "
         + (
             "A: persistent AR hypothesis; T: component segment; colors repeat every 20 AR IDs"
@@ -231,9 +231,9 @@ def render_figures(output: Path, animate: bool = True) -> list[Path]:
             fig, ax = plt.subplots(figsize=(7, 7), layout="constrained")
             draw_frame(ax, output, index, lookup)
             fig.suptitle(
-                "FDARP · persistent AR hypothesis / component segment"
+                "Solar AR tracking · persistent AR hypothesis / component segment"
                 if persistent
-                else "FDARP AR tracks · segment ID",
+                else "Solar AR tracks · segment ID",
                 fontsize=14,
             )
             fig.canvas.draw()
@@ -256,7 +256,7 @@ def render_figures(output: Path, animate: bool = True) -> list[Path]:
 @click.option(
     "--output",
     type=click.Path(path_type=Path),
-    default="notebooks/artifacts/fdarp_temporal_40",
+    default="notebooks/artifacts/detector_temporal_40",
 )
 @click.option("--animate/--no-animate", default=True)
 def main(output: Path, animate: bool) -> None:

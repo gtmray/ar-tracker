@@ -80,7 +80,7 @@ class TemporalSettings:
 
 @dataclass(frozen=True)
 class ARDetection:
-    """One local FDARP component, with a pixel-footprint polygon."""
+    """One local detected component, with a pixel-footprint polygon."""
 
     node_id: str
     frame: int
