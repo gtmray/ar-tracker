@@ -28,6 +28,21 @@ uv run cmake -S src/ar_tracker/detection -B src/ar_tracker/detection/build
 uv run cmake --build src/ar_tracker/detection/build -j 8
 ```
 
+CMake searches for CFITSIO in system locations, `$HOME/.local/cfitsio`, and
+`$HOME/.local`. For another installation, pass its prefix explicitly:
+
+```bash
+uv run cmake -S src/ar_tracker/detection -B src/ar_tracker/detection/build \
+  -DCFITSIO_ROOT="$HOME/.local/cfitsio" && \
+uv run cmake --build src/ar_tracker/detection/build -j 8
+```
+
+The prefix must contain `include/fitsio.h` (or `include/cfitsio/fitsio.h`) and
+`lib/libcfitsio.so` on Linux; `lib64/` and macOS `.dylib` libraries are also
+supported. A cluster module may provide the same files. Configuration must finish
+successfully before the build command can run; a failed configuration does not
+generate a Makefile.
+
 Detector sources and configuration live in `src/ar_tracker/detection`; the
 comparison geometry helpers live in `src/ar_tracker/geometry/baseline_geometry.py`.
 The tracker uses the bundled detector by default. A custom `detector_root` points
@@ -79,7 +94,7 @@ The script requests 32 CPUs and 240 GB RAM. Progress is saved to
 | Vectorize | Rasterio/Shapely polygons on native pixel edges. |
 | Predict | Howard differential rotation and solar disk projection. |
 | Track | Polygon overlap, centroid proximity, and shape scores; global binary MILP association through SciPy HiGHS. |
-| Review | Independent NOAA/HARP comparisons and visual inspection. |
+| Review | Independent NOAA  comparisons and visual inspection. |
 
 Split/merge labels describe component connectivity; they do not confirm physical
 events. Missing observations and uncertain matches remain explicit.
