@@ -14,7 +14,10 @@ from ar_tracker.pipeline.server_config import ServerConfig
 
 
 def associate_sequence(
-    config: ServerConfig, *, allow_invalid_reports: bool = False
+    config: ServerConfig,
+    *,
+    allow_invalid_reports: bool = False,
+    allow_missing_reports: bool = False,
 ) -> list[Path]:
     """Save independent NOAA evidence and a labeled visible-disk overview."""
     import matplotlib
@@ -36,6 +39,7 @@ def associate_sequence(
         offline=config.execution.offline,
         number_offset=config.association.number_offset,
         allow_invalid_reports=allow_invalid_reports,
+        allow_missing_reports=allow_missing_reports,
     )
     manifest = json.loads((output / "noaa_review.json").read_text())
     nodes = read_table(tracking / "nodes.csv").merge(
@@ -76,7 +80,7 @@ def associate_sequence(
         raise RuntimeError("NOAA association changed tracking results.")
     return [
         *sorted(path for path in output.rglob("*") if path.is_file()),
-        *(Path(report["path"]) for report in manifest["reports"]),
+        *(Path(report["path"]) for report in manifest["reports"] if report["path"]),
     ]
 
 

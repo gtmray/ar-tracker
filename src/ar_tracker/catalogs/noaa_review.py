@@ -7,11 +7,13 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 import click
 import numpy as np
 import pandas as pd
+from loguru import logger
 
 from ar_tracker.catalogs.noaa import (
     NOAAMatchSettings,
@@ -30,6 +32,7 @@ def load_srs(
     offline: bool,
     number_offset: int,
     allow_invalid: bool = False,
+    allow_missing: bool = False,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Read one exact-date report; optionally record malformed data as unavailable.
 
@@ -38,7 +41,9 @@ def load_srs(
     Invalid reports fail by default. With ``allow_invalid``, their original
     bytes and error are retained, and the returned record marks reference
     availability explicitly. A malformed report is never a valid empty catalog.
-    Download errors and absent offline reports still fail.
+    With ``allow_missing``, HTTP 404 responses are recorded as unavailable
+    without caching a placeholder report. Other download errors and absent
+    offline reports still fail.
     """
     cache.mkdir(parents=True, exist_ok=True)
     if type(number_offset) is not int or number_offset < 0 or number_offset % 10000:
@@ -48,8 +53,25 @@ def load_srs(
     if not path.is_file():
         if offline:
             raise FileNotFoundError(f"Missing NOAA report: {path}; source: {url}")
-        with urlopen(url, timeout=30) as response:
-            content = response.read().decode("utf-8")
+        try:
+            with urlopen(url, timeout=30) as response:
+                content = response.read().decode("utf-8")
+        except HTTPError as error:
+            message = f"NOAA SRS report for {day:%Y-%m-%d}: {error.reason}; source: {url}"
+            if error.code != 404 or not allow_missing:
+                raise HTTPError(
+                    url, error.code, message, error.headers, error.fp
+                ) from error
+            logger.warning("Missing NOAA SRS report: {}", message)
+            return pd.DataFrame(), {
+                "path": None,
+                "url": url,
+                "sha256": None,
+                "availability": "unavailable",
+                "requested_valid_at": day.isoformat(),
+                "http_status": error.code,
+                "error": message,
+            }
         # Keep the original response as evidence, including malformed reports.
         path.write_text(content)
     text = path.read_text()
@@ -76,7 +98,7 @@ def load_srs(
 
 
 def _read_table(path: Path) -> pd.DataFrame:
-    table = pd.read_csv(path)
+    table = pd.read_csv(path, low_memory=False)
     for column in (
         "parents",
         "children",
@@ -107,6 +129,7 @@ def review_noaa(
     offline: bool = False,
     number_offset: int = 10000,
     allow_invalid_reports: bool = False,
+    allow_missing_reports: bool = False,
 ) -> dict[str, pd.DataFrame]:
     """Associate every observed component with NOAA and decide catalog branches.
 
@@ -127,6 +150,9 @@ def review_noaa(
     allow_invalid_reports : bool, optional
         Preserve malformed reports and mark affected detections as
         ``reference_unavailable``, rather than as unmatched to a valid catalog.
+    allow_missing_reports : bool, optional
+        Record HTTP 404 reports as unavailable and continue association.
+        Other download failures and missing offline cache files still fail.
 
     Returns
     -------
@@ -163,6 +189,7 @@ def review_noaa(
                 offline=offline,
                 number_offset=number_offset,
                 allow_invalid=allow_invalid_reports,
+                allow_missing=allow_missing_reports,
             )
         if reports[day]["availability"] == "unavailable":
             matched.extend(
@@ -244,6 +271,7 @@ def review_noaa(
         "decision_counts": events.decision.value_counts().to_dict(),
         "reports": list(reports.values()),
         "allow_invalid_reports": allow_invalid_reports,
+        "allow_missing_reports": allow_missing_reports,
         "unavailable_reports": sum(
             report["availability"] == "unavailable" for report in reports.values()
         ),

@@ -39,7 +39,14 @@ from ar_tracker.tracking.temporal import TemporalSettings
     is_flag=True,
     help="Preserve malformed reports and mark affected detections reference_unavailable.",
 )
-def main(root: Path, allow_invalid_reports: bool) -> None:
+@click.option(
+    "--allow-missing-reports",
+    is_flag=True,
+    help="Continue on SRS HTTP 404; mark affected detections reference_unavailable.",
+)
+def main(
+    root: Path, allow_invalid_reports: bool, allow_missing_reports: bool
+) -> None:
     """Reuse saved tracking results without preparation, optimization, or animation."""
     root = root.resolve()
     try:
@@ -67,7 +74,9 @@ def main(root: Path, allow_invalid_reports: bool) -> None:
                 "Resuming NOAA association from saved results; all earlier stages are bypassed."
             )
             outputs = associate_sequence(
-                config, allow_invalid_reports=allow_invalid_reports
+                config,
+                allow_invalid_reports=allow_invalid_reports,
+                allow_missing_reports=allow_missing_reports,
             )
             if before != fingerprints(root / "visible_tracking"):
                 raise RuntimeError(
@@ -84,6 +93,7 @@ def main(root: Path, allow_invalid_reports: bool) -> None:
                     "finished_utc": datetime.now(UTC).isoformat(),
                     "tracking_sha256": before,
                     "allow_invalid_reports": allow_invalid_reports,
+                    "allow_missing_reports": allow_missing_reports,
                     "unavailable_reports": review["unavailable_reports"],
                     "reference_unavailable_detections": review[
                         "reference_unavailable_detections"

@@ -33,7 +33,9 @@ class SequenceConfig:
         _positive_integer("sequence.cadence_minutes", self.cadence_minutes)
         start = pd.Timestamp(self.start)
         if pd.isna(start) or start.tzinfo is None:
-            raise ValueError("sequence.start must include a timezone, preferably Z.")
+            raise ValueError(
+                "sequence.start must include a timezone, preferably Z."
+            )
         if start.second or start.microsecond or start.nanosecond:
             raise ValueError("sequence.start must be on a whole minute.")
         object.__setattr__(self, "start", start.tz_convert("UTC").isoformat())
@@ -59,7 +61,12 @@ class ExecutionConfig:
     offline: bool = False
 
     def __post_init__(self) -> None:
-        for name in ("workers", "prefetch", "threads_per_worker", "checkpoint_every"):
+        for name in (
+            "workers",
+            "prefetch",
+            "threads_per_worker",
+            "checkpoint_every",
+        ):
             _positive_integer(f"execution.{name}", getattr(self, name))
         if type(self.offline) is not bool:
             raise ValueError("execution.offline must be a boolean.")
@@ -97,7 +104,9 @@ class AssociationConfig:
     def __post_init__(self) -> None:
         _positive_integer("association.number_offset", self.number_offset, 0)
         if self.number_offset % 10000:
-            raise ValueError("association.number_offset must be a multiple of 10000.")
+            raise ValueError(
+                "association.number_offset must be a multiple of 10000."
+            )
 
 
 @dataclass(frozen=True)
@@ -109,7 +118,9 @@ class AnalysisConfig:
 
     def __post_init__(self) -> None:
         _positive_integer("analysis.dpi", self.dpi, 300)
-        _positive_integer("analysis.examples_per_kind", self.examples_per_kind, 0)
+        _positive_integer(
+            "analysis.examples_per_kind", self.examples_per_kind, 0
+        )
 
 
 @dataclass(frozen=True)
@@ -157,7 +168,9 @@ def _section[T](cls: type[T], values: dict[str, Any]) -> T:
         else:
             valid = True
         if not valid:
-            raise ValueError(f"Invalid type or value for {cls.__name__}.{name}.")
+            raise ValueError(
+                f"Invalid type or value for {cls.__name__}.{name}."
+            )
     return cls(**values)
 
 
@@ -179,7 +192,9 @@ def load_config(path: Path) -> ServerConfig:
         with path.open("rb") as stream:
             values = tomllib.load(stream)
     except tomllib.TOMLDecodeError as error:
-        raise ValueError(f"Invalid TOML configuration {path}: {error}") from error
+        raise ValueError(
+            f"Invalid TOML configuration {path}: {error}"
+        ) from error
     unknown = set(values) - {item.name for item in fields(ServerConfig)}
     if unknown:
         raise ValueError(
@@ -205,8 +220,12 @@ def load_config(path: Path) -> ServerConfig:
     return ServerConfig(
         sequence=_section(SequenceConfig, values.get("sequence", {})),
         storage=StorageConfig(
-            output=resolve(storage.get("output", "../artifacts/server_hourly")),
-            detector_root=resolve(storage.get("detector_root", str(DETECTOR_ROOT))),
+            output=resolve(
+                storage.get("output", "../artifacts/server_hourly")
+            ),
+            detector_root=resolve(
+                storage.get("detector_root", str(DETECTOR_ROOT))
+            ),
             cache_roots=tuple(resolve(value) for value in roots),
         ),
         execution=_section(ExecutionConfig, values.get("execution", {})),
