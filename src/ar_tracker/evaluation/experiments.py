@@ -311,6 +311,12 @@ def comparison_table(output: Path, specs: list[dict[str, Any]]) -> pd.DataFrame:
             continue
         result = json.loads(path.read_text())
         metrics, audit = result["metrics"], result["audit"]
+        region_count = metrics["distinct_uniquely_matched_noaa_numbers"]
+        regions = (
+            pd.read_csv(output / spec["name"] / "audit/noaa_region_fragmentation.csv")
+            if region_count
+            else None
+        )
         reproduction = result.get("original_run_reproduction")
         consistency = metrics["noaa_link_consistency"]
         eligible = sum(row["unique_endpoint_links"] for row in consistency)
@@ -325,6 +331,14 @@ def comparison_table(output: Path, specs: list[dict[str, Any]]) -> pd.DataFrame:
                 "singleton_tracks": metrics["singleton_tracks"],
                 "ar_hypotheses": metrics["ar_hypotheses"],
                 "single_frame_ar_hypotheses": metrics["single_frame_ar_hypotheses"],
+                "uniquely_matched_noaa_regions": region_count,
+                "median_identities_per_noaa": float(regions.ar_hypotheses.median())
+                if regions is not None
+                else None,
+                "median_dominant_frame_coverage_percent": 100
+                * float(regions.dominant_identity_frame_fraction.median())
+                if regions is not None
+                else None,
                 "grouped_continuations": audit["grouped_continuations"],
                 "candidate_events": audit["hypotheses"],
                 "objective": audit["objective"],
